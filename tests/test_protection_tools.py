@@ -1,8 +1,13 @@
 """Tests for document protection and PBKDF2 password hashing."""
 
+import hashlib
+import os
+import stat
+
 import pytest
 from docx import Document
 
+from word_mcp.core.document_context import atomic_write_target
 from word_mcp.core.protection import (
     core_add_protection_info,
     core_verify_document_protection,
@@ -25,6 +30,24 @@ class TestPasswordHashing:
         assert hash2.startswith("pbkdf2_sha256$")
         # Different salts must yield different hashes
         assert hash1 != hash2
+
+    def test_hash_password_uses_600000_iterations(self):
+        hashed = hash_password("OwaspStrongPassword#2026")
+        assert hashed.startswith("pbkdf2_sha256$600000$")
+
+    def test_verify_password_accepts_legacy_100000_iteration_hash(self):
+        pwd = "LegacyPassword123!"
+        salt = "0123456789abcdef0123456789abcdef"
+        dk = hashlib.pbkdf2_hmac(
+            "sha256",
+            pwd.encode("utf-8"),
+            salt.encode("utf-8"),
+            100_000,
+        )
+        legacy_hash = f"pbkdf2_sha256$100000${salt}${dk.hex()}"
+
+        assert verify_password(pwd, legacy_hash) is True
+        assert verify_password("WrongPassword", legacy_hash) is False
 
     def test_verify_password_success(self):
         pwd = "MyStrongPassword#2026"
@@ -107,3 +130,44 @@ class TestRestrictedEditingProtection:
         assert success is True
         assert "successfully" in msg
         assert not metadata_file.exists()
+
+    @pytest.mark.skipif(
+        os.name == "nt",
+        reason="POSIX file mode bits are not enforced on Windows",
+    )
+    def test_protection_metadata_enforces_0600_on_overwrite(self, tmp_path):
+        doc_file = tmp_path / "secure_doc.docx"
+        doc = Document()
+        doc.add_paragraph("Sensitive content")
+        doc.save(str(doc_file))
+
+        metadata_file = tmp_path / "secure_doc.protection"
+        metadata_file.write_text('{"type": "restricted"}', encoding="utf-8")
+        os.chmod(metadata_file, 0o644)
+        assert stat.S_IMODE(metadata_file.stat().st_mode) == 0o644
+
+        hashed = hash_password("SecretPass!2026")
+        core_add_protection_info(
+            str(doc_file),
+            protection_type="restricted",
+            password_hash=hashed,
+            sections=["Intro"],
+        )
+
+        assert stat.S_IMODE(metadata_file.stat().st_mode) == 0o600
+
+    @pytest.mark.skipif(
+        os.name == "nt",
+        reason="POSIX file mode bits are not enforced on Windows",
+    )
+    def test_atomic_write_target_preserves_mode_when_mode_is_none(self, tmp_path):
+        target_file = tmp_path / "regular_file.txt"
+        target_file.write_text("initial", encoding="utf-8")
+        os.chmod(target_file, 0o644)
+        assert stat.S_IMODE(target_file.stat().st_mode) == 0o644
+
+        with atomic_write_target(target_file) as tmp_target:
+            tmp_target.write_text("updated", encoding="utf-8")
+
+        assert target_file.read_text(encoding="utf-8") == "updated"
+        assert stat.S_IMODE(target_file.stat().st_mode) == 0o644
