@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforced `http://`, `https://`, and `mailto:` allowlisting in `core_add_hyperlink` and `batch.py` inline links.
 - Staged LibreOffice PDF conversions in a private temporary directory and verified PDF output existence before replacing target files.
 - Filtered symlinks and non-files in `list_available_documents` and verified parent directory writeability in `_check_file_writeable`.
+- Deferred parent directory creation from `validate_path` and `core_convert_to_pdf` to `atomic_write_target` so rejected or failed create-mode tool calls never leave orphan directories on disk.
 - Hardened `.github/workflows/release.yml` against tag/input shell injection and added explicit read-only `permissions` and `ruff format --check` to `.github/workflows/ci.yml`.
 - Upgraded locked dependencies (`fastmcp 4.2.6`, `mcp 2.3.0`, `cryptography 50.0.2`, `lxml 6.1.3`, `msoffcrypto-tool 6.1.0`, `starlette 1.10.0`, `pillow 13.0.0`) to resolve all 179 `pip-audit` advisories.
 

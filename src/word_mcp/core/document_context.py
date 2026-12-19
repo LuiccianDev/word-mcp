@@ -35,11 +35,15 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
     """
     target_path = Path(target)
     parent = target_path.parent
-    if not parent.exists():
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
         raise FileOperationError(
-            f"Parent directory '{parent}' does not exist.",
-            suggestion="Ensure the target directory exists before saving.",
-        )
+            f"Cannot create parent directory '{parent}': {exc}",
+            suggestion=(
+                "Verify write permissions and ensure no ancestor path is an existing file."
+            ),
+        ) from exc
 
     fd, tmp_name = tempfile.mkstemp(
         dir=str(parent),
