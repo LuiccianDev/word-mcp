@@ -25,6 +25,7 @@ from word_mcp.exception.exception_core import (
     ValidationError,
 )
 from word_mcp.exception.exception_tools import ExceptionTool
+from word_mcp.utils.path_redaction import redact_path, sanitize_text
 from word_mcp.utils.security import resolve_sandboxed_path
 
 
@@ -95,6 +96,7 @@ class PathRule:
 
 def _fast_check_ooxml_zip(path: Path) -> None:
     """Verify OOXML ZIP container structure and decompression bounds."""
+    label = redact_path(path)
     try:
         # Open ZipFile directly instead of zipfile.is_zipfile so OS sharing/lock
         # PermissionErrors surface as file_operation rather than looking corrupt.
@@ -102,7 +104,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
             infos = zf.infolist()
             if len(infos) > MAX_ZIP_ENTRIES:
                 raise DocumentProcessingError(
-                    f"Archive '{path}' exceeds maximum entry count ({len(infos)} > {MAX_ZIP_ENTRIES}).",
+                    f"Archive '{label}' exceeds maximum entry count ({len(infos)} > {MAX_ZIP_ENTRIES}).",
                     suggestion="Reduce the number of embedded objects in the .docx archive.",
                 )
             total_uncompressed = 0
@@ -115,7 +117,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
                 total_uncompressed += info.file_size
                 if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
                     raise DocumentProcessingError(
-                        f"Archive '{path}' exceeds maximum total uncompressed size ({total_uncompressed} > {MAX_UNCOMPRESSED_BYTES}).",
+                        f"Archive '{label}' exceeds maximum total uncompressed size ({total_uncompressed} > {MAX_UNCOMPRESSED_BYTES}).",
                         suggestion="The document exceeds safe uncompressed size limits (potential ZIP bomb).",
                     )
                 if info.file_size >= RATIO_CHECK_THRESHOLD_BYTES:
@@ -128,7 +130,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
             names = {info.filename for info in infos}
     except zipfile.BadZipFile as exc:
         raise DocumentProcessingError(
-            f"File '{path}' is not a valid Word document (.docx).",
+            f"File '{label}' is not a valid Word document (.docx).",
             suggestion=(
                 "The file may be corrupt, encrypted, or a non-.docx format renamed "
                 "with a .docx extension. If encrypted, unprotect it first."
@@ -136,7 +138,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
         ) from exc
     except OSError as exc:
         raise FileOperationError(
-            f"Could not open document '{path}': {exc}",
+            f"Could not open document '{label}': {sanitize_text(str(exc))}",
             suggestion=(
                 "Ensure the file is not locked by Microsoft Word or another process "
                 "and that you have read permissions."
@@ -145,7 +147,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
 
     if "word/document.xml" not in names or "[Content_Types].xml" not in names:
         raise DocumentProcessingError(
-            f"File '{path}' is not a valid Word document (.docx).",
+            f"File '{label}' is not a valid Word document (.docx).",
             suggestion=(
                 "Missing required OOXML parts ('word/document.xml' or "
                 "'[Content_Types].xml') inside the .docx archive."
@@ -158,15 +160,17 @@ def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
     try:
         path = Path(path_value).resolve()
         parent = path.parent
+        parent_label = redact_path(parent)
+        path_label = redact_path(path)
         if not parent.exists():
-            return False, f"Parent directory '{parent}' does not exist."
+            return False, f"Parent directory '{parent_label}' does not exist."
         if not os.access(parent, os.W_OK):
-            return False, f"Parent directory '{parent}' is not writeable."
+            return False, f"Parent directory '{parent_label}' is not writeable."
         if path.exists() and not os.access(path, os.W_OK):
-            return False, f"File '{path}' is not writeable."
+            return False, f"File '{path_label}' is not writeable."
         return True, ""
     except Exception as exc:
-        return False, str(exc)
+        return False, sanitize_text(str(exc))
 
 
 def _normalize_extension(raw_path: str, default_ext: str | None) -> str:
@@ -199,7 +203,7 @@ def _require_docx_suffix(resolved: Path, param_name: str, is_existing: bool) -> 
             else "Provide a path ending in '.docx'."
         )
         raise ValidationError(
-            f"File '{resolved}' is not a .docx document.",
+            f"File '{redact_path(resolved)}' is not a .docx document.",
             suggestion=hint,
             details={"param": param_name},
         )
@@ -223,6 +227,7 @@ def validate_path(
     candidate = _normalize_extension(raw_path, default_ext)
     # Sandbox check runs first so out-of-sandbox paths never leak filesystem existence.
     resolved = resolve_sandboxed_path(candidate, param_name=param_name)
+    label = redact_path(resolved)
     policy = _ACCESS_POLICIES[access]
 
     if policy.kind == "create_file":
@@ -230,7 +235,7 @@ def validate_path(
             _require_docx_suffix(resolved, param_name, is_existing=False)
         if resolved.exists() and resolved.is_dir():
             raise ValidationError(
-                f"Path '{resolved}' is a directory.",
+                f"Path '{label}' is a directory.",
                 suggestion=f"Provide a file path rather than a directory for '{param_name}'.",
                 details={"param": param_name},
             )
@@ -242,12 +247,12 @@ def validate_path(
     if policy.kind == "read_dir":
         if not resolved.exists():
             raise ContextualFileNotFoundError(
-                f"Directory '{resolved}' does not exist.",
+                f"Directory '{label}' does not exist.",
                 suggestion="Verify the directory path exists within WORD_MCP_DIRS.",
             )
         if not resolved.is_dir():
             raise ValidationError(
-                f"Path '{resolved}' is not a directory.",
+                f"Path '{label}' is not a directory.",
                 suggestion="Provide an existing directory path within WORD_MCP_DIRS.",
             )
         return resolved
@@ -260,13 +265,13 @@ def validate_path(
             else "Verify the file path exists within WORD_MCP_DIRS."
         )
         raise ContextualFileNotFoundError(
-            f"File '{resolved}' does not exist.",
+            f"File '{label}' does not exist.",
             suggestion=suggestion,
         )
 
     if not resolved.is_file():
         raise ValidationError(
-            f"Path '{resolved}' is not a regular file.",
+            f"Path '{label}' is not a regular file.",
             suggestion=f"Provide a valid file path within WORD_MCP_DIRS for '{param_name}'.",
             details={"param": param_name},
         )
@@ -290,7 +295,7 @@ def _validate_docx_path(path_str: str) -> dict[str, Any] | None:
         return None
     except Exception as exc:
         return ExceptionTool.handle_error(
-            exc, filename=path_str, operation="validate document"
+            exc, filename=redact_path(path_str), operation="validate document"
         )
 
 
@@ -428,7 +433,7 @@ def tool_boundary(
                         if alias in bound.arguments:
                             bound.arguments[alias] = None
                     if param_name == primary_path_param:
-                        primary_hint = str(resolved)
+                        primary_hint = redact_path(resolved)
 
             return bound.args, bound.kwargs, primary_hint
 
@@ -442,7 +447,10 @@ def tool_boundary(
                 primary = _extract_primary_hint(
                     sig, primary_path_param, rules, args, kwargs
                 )
-            return ExceptionTool.handle_error(exc, filename=primary, operation=op_name)
+            safe_primary = redact_path(primary) if primary else None
+            return ExceptionTool.handle_error(
+                exc, filename=safe_primary, operation=op_name
+            )
 
         if is_coro:
 

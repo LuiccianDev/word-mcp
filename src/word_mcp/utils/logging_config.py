@@ -6,6 +6,8 @@ import logging
 import os
 import sys
 
+from word_mcp.utils.path_redaction import PathRedactionFilter
+
 
 VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _LOG_LEVEL_ALIASES = {"WARN": "WARNING"}
@@ -41,6 +43,7 @@ def configure_logging(log_level: str | None = None) -> logging.Logger:
     """Configure the word_mcp logger to write exclusively to sys.stderr."""
     level = resolve_log_level(log_level)
     handler = logging.StreamHandler(sys.stderr)
+    handler.addFilter(PathRedactionFilter())
     handler.setFormatter(
         logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     )

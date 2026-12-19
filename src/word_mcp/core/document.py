@@ -30,6 +30,7 @@ from word_mcp.core.styles import (
 from word_mcp.core.tables import copy_table
 from word_mcp.exception import ConfigurationError, DocumentProcessingError
 from word_mcp.utils.document_utils import ensure_docx_extension
+from word_mcp.utils.path_redaction import redact_path, sanitize_text
 
 
 MAX_FIND_TEXT_MATCHES = 100
@@ -83,7 +84,9 @@ def core_copy_document(
     """Create a copy of a Word document atomically, raising on failure."""
     source_filename = ensure_docx_extension(source_filename)
     if not os.path.exists(source_filename):
-        raise FileNotFoundError(f"Source document '{source_filename}' does not exist.")
+        raise FileNotFoundError(
+            f"Source document '{redact_path(source_filename)}' does not exist."
+        )
 
     if destination_filename:
         dest_path = ensure_docx_extension(destination_filename)
@@ -198,7 +201,7 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
             ) from exc
         except Exception as exc:
             raise DocumentProcessingError(
-                f"PDF conversion failed: {exc}",
+                f"PDF conversion failed: {sanitize_text(str(exc))}",
                 suggestion="Verify Microsoft Word is available and the document is not locked.",
             ) from exc
 
@@ -250,12 +253,12 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
             return output_filename
         except ImportError as exc:
             raise ConfigurationError(
-                f"PDF conversion requires LibreOffice or docx2pdf ({last_error}).",
+                f"PDF conversion requires LibreOffice or docx2pdf ({sanitize_text(str(last_error))}).",
                 suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
             ) from exc
         except Exception as exc:
             raise DocumentProcessingError(
-                f"PDF conversion failed. LibreOffice error: {last_error}. Fallback error: {exc}",
+                f"PDF conversion failed. LibreOffice error: {sanitize_text(str(last_error))}. Fallback error: {sanitize_text(str(exc))}",
                 suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
             ) from exc
 

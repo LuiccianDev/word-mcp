@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- Centralized host path redaction in `word_mcp.utils.path_redaction` and applied it across `security.py`, `ExceptionTool`, document validators, core file/protection/PDF errors, `server.py` startup instructions/logs, and a `stderr` `PathRedactionFilter` so `WORD_MCP_DIRS` entries and host path prefixes are omitted from error payloads and logs.
 - Rejected Win32 device prefixes, unauthorized UNC network paths, and Windows reserved DOS device names in `resolve_sandboxed_path` before filesystem resolution.
 - Added OOXML ZIP container entry count, uncompressed size, and compression ratio bounds in `_fast_check_ooxml_zip` to prevent ZIP bomb memory exhaustion.
 - Enforced `WORD_MCP_DIRS` sandbox containment, symlink rejection, and 64 KiB size limits on `.protection` sidecar reads/deletes, and bounded PBKDF2 iterations (`100_000..2_000_000`).
