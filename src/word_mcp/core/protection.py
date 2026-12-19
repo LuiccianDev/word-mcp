@@ -281,52 +281,39 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
         raise DocumentProcessingError(f"Failed to decrypt document: {e}") from e
 
 
-def core_verify_document_protection(
-    doc_path: str, password: str | None = None
+def _verify_encrypted_without_metadata(
+    doc_path: str, password: str | None
 ) -> tuple[bool, str]:
-    """
-    Verify if a document is protected and if the password is correct.
+    """Verify protection status of a document without a sidecar metadata file."""
+    import msoffcrypto
 
-    Args:
-        doc_path: Path to the document
-        password: Password to verify
+    try:
+        with open(doc_path, "rb") as f:
+            office_file = msoffcrypto.OfficeFile(f)
+            if not office_file.is_encrypted():
+                return False, "Document is not protected"
+            if password is None:
+                return True, "Document is protected with password protection"
+            if not password:
+                return False, "Incorrect password"
+            try:
+                office_file.load_key(password=password)
+                office_file.decrypt(outfile=io.BytesIO())
+                return True, "Document is password-encrypted and password verified"
+            except msoffcrypto.exceptions.InvalidKeyError:
+                return False, "Incorrect password"
+    except msoffcrypto.exceptions.FileFormatError as exc:
+        raise DocumentProcessingError(
+            f"File '{doc_path}' is not a valid Word document (.docx)."
+        ) from exc
+    except OSError as exc:
+        raise FileOperationError(f"Cannot read document '{doc_path}': {exc}") from exc
 
-    Returns:
-        Tuple of (is_protected_and_verified, message)
-    """
-    metadata_path = _resolve_metadata_path(doc_path)
 
-    # Check if protection metadata exists
-    if not metadata_path.exists():
-        import msoffcrypto
-
-        try:
-            with open(doc_path, "rb") as f:
-                office_file = msoffcrypto.OfficeFile(f)
-                if office_file.is_encrypted():
-                    if password is not None:
-                        if not password:
-                            return False, "Incorrect password"
-                        try:
-                            office_file.load_key(password=password)
-                            office_file.decrypt(outfile=io.BytesIO())
-                            return (
-                                True,
-                                "Document is password-encrypted and password verified",
-                            )
-                        except msoffcrypto.exceptions.InvalidKeyError:
-                            return False, "Incorrect password"
-                    return True, "Document is protected with password protection"
-        except msoffcrypto.exceptions.FileFormatError as exc:
-            raise DocumentProcessingError(
-                f"File '{doc_path}' is not a valid Word document (.docx)."
-            ) from exc
-        except OSError as exc:
-            raise FileOperationError(
-                f"Cannot read document '{doc_path}': {exc}"
-            ) from exc
-        return False, "Document is not protected"
-
+def _verify_with_metadata(
+    doc_path: str, metadata_path: Path, password: str | None
+) -> tuple[bool, str]:
+    """Verify protection status using an existing protection metadata sidecar."""
     try:
         protection_data = _read_protection_metadata(metadata_path)
         protection_type = str(protection_data.get("type", "unknown"))
@@ -347,6 +334,25 @@ def core_verify_document_protection(
         raise
     except (OSError, json.JSONDecodeError, DocumentProcessingError) as e:
         return False, f"Error verifying protection: {str(e)}"
+
+
+def core_verify_document_protection(
+    doc_path: str, password: str | None = None
+) -> tuple[bool, str]:
+    """
+    Verify if a document is protected and if the password is correct.
+
+    Args:
+        doc_path: Path to the document
+        password: Password to verify
+
+    Returns:
+        Tuple of (is_protected_and_verified, message)
+    """
+    metadata_path = _resolve_metadata_path(doc_path)
+    if not metadata_path.exists():
+        return _verify_encrypted_without_metadata(doc_path, password)
+    return _verify_with_metadata(doc_path, metadata_path, password)
 
 
 def core_is_section_editable(doc_path: str, section_name: str) -> bool:

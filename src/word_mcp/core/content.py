@@ -5,6 +5,7 @@ in Word documents, including headings, paragraphs, and images.
 """
 
 import os
+from collections.abc import Callable
 from typing import Any
 
 from docx.document import Document as DocumentType
@@ -261,6 +262,96 @@ _BATCH_EDIT_REQUIRED_KEYS: dict[str, tuple[str, ...]] = {
     "insert_after_paragraph": ("paragraph_index", "text"),
 }
 
+_BatchEditHandler = Callable[[DocumentType, dict[str, Any]], dict[str, Any]]
+
+
+def _validate_single_batch_operation(idx: int, entry: Any) -> None:
+    """Validate a single batch_edit operation dictionary."""
+    if not isinstance(entry, dict):
+        raise ValueError(f"Operation at index {idx} must be a dict")
+    op_name = entry.get("op")
+    if not isinstance(op_name, str) or op_name not in _BATCH_EDIT_REQUIRED_KEYS:
+        valid = ", ".join(sorted(_BATCH_EDIT_REQUIRED_KEYS))
+        raise ValueError(
+            f"Unknown batch_edit op '{op_name}' at index {idx}. Valid: {valid}"
+        )
+    missing = [k for k in _BATCH_EDIT_REQUIRED_KEYS[op_name] if k not in entry]
+    if missing:
+        raise ValueError(
+            f"Operation '{op_name}' at index {idx} missing required keys: {missing}"
+        )
+    if "paragraph_index" in _BATCH_EDIT_REQUIRED_KEYS[op_name]:
+        p_idx = entry["paragraph_index"]
+        if isinstance(p_idx, bool) or not isinstance(p_idx, int):
+            raise ValueError(
+                f"Operation '{op_name}' at index {idx} requires an integer paragraph_index"
+            )
+    if op_name == "replace_text" and not entry["old_text"]:
+        raise ValueError(
+            f"Operation 'replace_text' at index {idx} requires non-empty old_text"
+        )
+
+
+def _validate_batch_operations(operations: list[dict[str, Any]]) -> None:
+    """Validate all batch_edit operations before mutating the document."""
+    if not isinstance(operations, list) or not operations:
+        raise ValueError("operations must be a non-empty list of edit dictionaries")
+    for idx, entry in enumerate(operations):
+        _validate_single_batch_operation(idx, entry)
+
+
+def _apply_replace_text(doc: DocumentType, entry: dict[str, Any]) -> dict[str, Any]:
+    count = core_find_and_replace_text(
+        doc, str(entry["old_text"]), str(entry["new_text"])
+    )
+    return {"op": "replace_text", "replacements": count}
+
+
+def _apply_replace_paragraph(
+    doc: DocumentType, entry: dict[str, Any]
+) -> dict[str, Any]:
+    p_idx = entry["paragraph_index"]
+    if p_idx < 0 or p_idx >= len(doc.paragraphs):
+        raise IndexError(
+            f"Paragraph index {p_idx} is out of range (0-{len(doc.paragraphs) - 1})"
+        )
+    doc.paragraphs[p_idx].text = str(entry["text"])
+    return {"op": "replace_paragraph", "paragraph_index": p_idx}
+
+
+def _apply_delete_paragraph(doc: DocumentType, entry: dict[str, Any]) -> dict[str, Any]:
+    p_idx = entry["paragraph_index"]
+    core_delete_paragraph(doc, p_idx)
+    return {"op": "delete_paragraph", "paragraph_index": p_idx}
+
+
+def _apply_insert_after_paragraph(
+    doc: DocumentType, entry: dict[str, Any]
+) -> dict[str, Any]:
+    p_idx = entry["paragraph_index"]
+    total = len(doc.paragraphs)
+    if p_idx < 0 or p_idx >= total:
+        raise IndexError(f"Paragraph index {p_idx} is out of range (0-{total - 1})")
+    target_para = doc.paragraphs[p_idx]
+    new_p = OxmlElement("w:p")
+    target_para._p.addnext(new_p)
+    inserted = Paragraph(new_p, target_para._parent)
+    inserted.text = str(entry["text"])
+    if entry.get("style"):
+        try:
+            inserted.style = str(entry["style"])
+        except KeyError:
+            inserted.style = doc.styles["Normal"]
+    return {"op": "insert_after_paragraph", "paragraph_index": p_idx}
+
+
+_BATCH_EDIT_HANDLERS: dict[str, _BatchEditHandler] = {
+    "replace_text": _apply_replace_text,
+    "replace_paragraph": _apply_replace_paragraph,
+    "delete_paragraph": _apply_delete_paragraph,
+    "insert_after_paragraph": _apply_insert_after_paragraph,
+}
+
 
 def core_batch_edit(
     doc: DocumentType, operations: list[dict[str, Any]]
@@ -269,71 +360,6 @@ def core_batch_edit(
 
     Operations execute in order against live ``doc.paragraphs`` indices.
     """
-    if not isinstance(operations, list) or not operations:
-        raise ValueError("operations must be a non-empty list of edit dictionaries")
-
-    for idx, entry in enumerate(operations):
-        if not isinstance(entry, dict):
-            raise ValueError(f"Operation at index {idx} must be a dict")
-        op_name = entry.get("op")
-        if not isinstance(op_name, str) or op_name not in _BATCH_EDIT_REQUIRED_KEYS:
-            valid = ", ".join(sorted(_BATCH_EDIT_REQUIRED_KEYS))
-            raise ValueError(
-                f"Unknown batch_edit op '{op_name}' at index {idx}. Valid: {valid}"
-            )
-        missing = [k for k in _BATCH_EDIT_REQUIRED_KEYS[op_name] if k not in entry]
-        if missing:
-            raise ValueError(
-                f"Operation '{op_name}' at index {idx} missing required keys: {missing}"
-            )
-        if "paragraph_index" in _BATCH_EDIT_REQUIRED_KEYS[op_name]:
-            p_idx = entry["paragraph_index"]
-            if isinstance(p_idx, bool) or not isinstance(p_idx, int):
-                raise ValueError(
-                    f"Operation '{op_name}' at index {idx} requires an integer paragraph_index"
-                )
-        if op_name == "replace_text" and not entry["old_text"]:
-            raise ValueError(
-                f"Operation 'replace_text' at index {idx} requires non-empty old_text"
-            )
-
-    details: list[dict[str, Any]] = []
-    for entry in operations:
-        op_name = entry["op"]
-        if op_name == "replace_text":
-            count = core_find_and_replace_text(
-                doc, str(entry["old_text"]), str(entry["new_text"])
-            )
-            details.append({"op": op_name, "replacements": count})
-        elif op_name == "replace_paragraph":
-            p_idx = entry["paragraph_index"]
-            if p_idx < 0 or p_idx >= len(doc.paragraphs):
-                raise IndexError(
-                    f"Paragraph index {p_idx} is out of range (0-{len(doc.paragraphs) - 1})"
-                )
-            doc.paragraphs[p_idx].text = str(entry["text"])
-            details.append({"op": op_name, "paragraph_index": p_idx})
-        elif op_name == "delete_paragraph":
-            p_idx = entry["paragraph_index"]
-            core_delete_paragraph(doc, p_idx)
-            details.append({"op": op_name, "paragraph_index": p_idx})
-        elif op_name == "insert_after_paragraph":
-            p_idx = entry["paragraph_index"]
-            total = len(doc.paragraphs)
-            if p_idx < 0 or p_idx >= total:
-                raise IndexError(
-                    f"Paragraph index {p_idx} is out of range (0-{total - 1})"
-                )
-            target_para = doc.paragraphs[p_idx]
-            new_p = OxmlElement("w:p")
-            target_para._p.addnext(new_p)
-            inserted = Paragraph(new_p, target_para._parent)
-            inserted.text = str(entry["text"])
-            if entry.get("style"):
-                try:
-                    inserted.style = str(entry["style"])
-                except KeyError:
-                    inserted.style = doc.styles["Normal"]
-            details.append({"op": op_name, "paragraph_index": p_idx})
-
+    _validate_batch_operations(operations)
+    details = [_BATCH_EDIT_HANDLERS[entry["op"]](doc, entry) for entry in operations]
     return {"applied_count": len(details), "operations": details}

@@ -8,6 +8,8 @@ import pytest
 from docx import Document
 from PIL import Image
 
+from word_mcp.core.content import core_batch_edit
+
 # Assuming content_tools.py is in src/word_mcp/tools
 from word_mcp.tools import content_tools
 
@@ -175,3 +177,72 @@ async def test_batch_edit_document_applies_ops_and_rejects_invalid(
         operations=[{"op": "delete_paragraph", "paragraph_index": None}],
     )
     assert bad_idx["status"] == "error"
+
+
+def test_core_batch_edit_dispatches_all_actions_and_style_fallback() -> None:
+    """core_batch_edit dispatches all four actions and falls back to Normal on unknown style."""
+    doc = Document()
+    doc.add_paragraph("First alpha")
+    doc.add_paragraph("Second")
+    doc.add_paragraph("Third")
+
+    result = core_batch_edit(
+        doc,
+        [
+            {"op": "replace_text", "old_text": "alpha", "new_text": "omega"},
+            {"op": "replace_paragraph", "paragraph_index": 1, "text": "Second edited"},
+            {
+                "op": "insert_after_paragraph",
+                "paragraph_index": 1,
+                "text": "Inserted fallback",
+                "style": "NonExistentStyleXYZ",
+            },
+            {"op": "delete_paragraph", "paragraph_index": 3},
+        ],
+    )
+
+    assert result["applied_count"] == 4
+    assert result["operations"] == [
+        {"op": "replace_text", "replacements": 1},
+        {"op": "replace_paragraph", "paragraph_index": 1},
+        {"op": "insert_after_paragraph", "paragraph_index": 1},
+        {"op": "delete_paragraph", "paragraph_index": 3},
+    ]
+    assert [p.text for p in doc.paragraphs] == [
+        "First omega",
+        "Second edited",
+        "Inserted fallback",
+    ]
+    assert doc.paragraphs[2].style.name == "Normal"
+
+
+def test_core_batch_edit_validation_and_index_errors() -> None:
+    """core_batch_edit rejects malformed operations upfront and checks live paragraph bounds."""
+    doc = Document()
+    doc.add_paragraph("Only paragraph")
+
+    with pytest.raises(ValueError, match="non-empty list"):
+        core_batch_edit(doc, [])
+
+    with pytest.raises(ValueError, match="must be a dict"):
+        core_batch_edit(doc, ["not-a-dict"])  # type: ignore[list-item]
+
+    with pytest.raises(ValueError, match="missing required keys"):
+        core_batch_edit(doc, [{"op": "replace_paragraph", "paragraph_index": 0}])
+
+    with pytest.raises(ValueError, match="integer paragraph_index"):
+        core_batch_edit(doc, [{"op": "delete_paragraph", "paragraph_index": True}])
+
+    with pytest.raises(ValueError, match="non-empty old_text"):
+        core_batch_edit(doc, [{"op": "replace_text", "old_text": "", "new_text": "x"}])
+
+    with pytest.raises(IndexError):
+        core_batch_edit(
+            doc, [{"op": "replace_paragraph", "paragraph_index": 5, "text": "boom"}]
+        )
+
+    with pytest.raises(IndexError):
+        core_batch_edit(
+            doc,
+            [{"op": "insert_after_paragraph", "paragraph_index": 5, "text": "boom"}],
+        )

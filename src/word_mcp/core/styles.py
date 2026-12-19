@@ -196,6 +196,42 @@ def ensure_table_style(doc: Document) -> None:
             logger.warning("Failed to create %s style: %s", style_name, e)
 
 
+def _apply_style_font_properties(
+    style: Any, font_props: Dict[str, Any], settings: StyleSettings
+) -> None:
+    """Apply validated FontProperties onto a style's font object."""
+    font = style.font
+    font_props_obj = FontProperties(**font_props, settings=settings)
+
+    if font_props_obj.name:
+        font.name = font_props_obj.name
+    if font_props_obj.size is not None:
+        font.size = font_props_obj.size
+    if font_props_obj.bold is not None:
+        font.bold = font_props_obj.bold
+    if font_props_obj.italic is not None:
+        font.italic = font_props_obj.italic
+    if font_props_obj.color is not None:
+        font.color.rgb = font_props_obj.color
+
+
+def _apply_style_paragraph_properties(
+    style: Any, paragraph_props: Dict[str, Any]
+) -> None:
+    """Apply validated ParagraphProperties onto a style's paragraph_format."""
+    para_props = ParagraphProperties(**paragraph_props)
+    para_format = style.paragraph_format
+
+    if para_props.alignment is not None:
+        para_format.alignment = para_props.alignment
+    if para_props.spacing is not None:
+        para_format.line_spacing = para_props.spacing
+    if para_props.space_before is not None:
+        para_format.space_before = para_props.space_before
+    if para_props.space_after is not None:
+        para_format.space_after = para_props.space_after
+
+
 def create_style(
     doc: Document,
     style_name: str,
@@ -231,35 +267,10 @@ def create_style(
         if base_style and base_style in doc.styles:
             style.base_style = doc.styles[base_style]
 
-        # Apply font properties if provided
         if font_props:
-            font = style.font
-            # Pass settings to FontProperties
-            font_props_obj = FontProperties(**font_props, settings=settings)
+            _apply_style_font_properties(style, font_props, settings)
 
-            if font_props_obj.name:
-                font.name = font_props_obj.name
-            if font_props_obj.size is not None:
-                font.size = font_props_obj.size
-            if font_props_obj.bold is not None:
-                font.bold = font_props_obj.bold
-            if font_props_obj.italic is not None:
-                font.italic = font_props_obj.italic
-            if font_props_obj.color is not None:
-                font.color.rgb = font_props_obj.color
-
-        # Apply paragraph properties if provided and style supports it
         if paragraph_props and hasattr(style, "paragraph_format"):
-            para_props = ParagraphProperties(**paragraph_props)
-            para_format = style.paragraph_format
-
-            if para_props.alignment is not None:
-                para_format.alignment = para_props.alignment
-            if para_props.spacing is not None:
-                para_format.line_spacing = para_props.spacing
-            if para_props.space_before is not None:
-                para_format.space_before = para_props.space_before
-            if para_props.space_after is not None:
-                para_format.space_after = para_props.space_after
+            _apply_style_paragraph_properties(style, paragraph_props)
 
         return style

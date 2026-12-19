@@ -88,15 +88,25 @@ exclude = [
 
 [tool.ruff.lint]
 select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "C901", # mccabe cyclomatic complexity
 ]
 ignore = [
     "W291",  # trailing whitespace
     "E501",  # line too long, handled by the formatter
 ]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"src/word_mcp/core/batch.py" = ["C901"]
+"src/word_mcp/validation/document_validators.py" = ["C901"]
+"src/word_mcp/tools/compound_tools.py" = ["C901"]
+"scripts/bump-version.py" = ["C901"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["word_mcp"]

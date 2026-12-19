@@ -245,13 +245,14 @@ def resolve_page_size(page_size: str) -> tuple[Length, Length]:
     return PAGE_SIZES[key]
 
 
-def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None:
-    """Apply profile font, spacing, and heading hierarchy across document styles."""
-    font_name = str(profile["font_name"])
-    font_size = float(profile["font_size"])
-    line_spacing = float(profile["line_spacing"])
-    space_after = float(profile["space_after"])
-
+def _apply_body_styles(
+    doc: DocumentType,
+    font_name: str,
+    font_size: float,
+    line_spacing: float,
+    space_after: float,
+) -> None:
+    """Apply profile font and paragraph spacing to standard body and list styles."""
     for style_name in ("Normal", "List Bullet", "List Number"):
         try:
             style = doc.styles[style_name]
@@ -262,34 +263,49 @@ def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None
         except (KeyError, AttributeError):
             continue
 
+
+def _apply_heading_config(h_style: Any, cfg: dict[str, Any]) -> None:
+    """Apply explicit heading configuration settings to a heading style."""
+    h_style.font.size = Pt(float(cfg["size"]))
+    h_style.font.bold = bool(cfg.get("bold", True))
+    h_style.font.italic = bool(cfg.get("italic", False))
+    if "color" in cfg:
+        c = cfg["color"]
+        h_style.font.color.rgb = c if isinstance(c, RGBColor) else RGBColor(*c)
+    if "alignment" in cfg:
+        h_style.paragraph_format.alignment = cfg["alignment"]
+    if "space_before" in cfg:
+        h_style.paragraph_format.space_before = Pt(float(cfg["space_before"]))
+    if "space_after" in cfg:
+        h_style.paragraph_format.space_after = Pt(float(cfg["space_after"]))
+
+
+def _apply_heading_styles(
+    doc: DocumentType,
+    font_name: str,
+    font_size: float,
+    headings_cfg: dict[int, dict[str, Any]],
+) -> None:
+    """Apply profile typography across Heading 1 through Heading 9."""
     ensure_heading_style(doc)
-    headings_cfg: dict[int, dict[str, Any]] = profile.get("headings", {})
     for level in range(1, 10):
         style_name = f"Heading {level}"
         try:
             h_style = doc.styles[style_name]
         except KeyError:
             continue
-        cfg = headings_cfg.get(level)
         h_style.font.name = font_name
         h_style.paragraph_format.keep_with_next = True
+        cfg = headings_cfg.get(level)
         if cfg:
-            h_style.font.size = Pt(float(cfg["size"]))
-            h_style.font.bold = bool(cfg.get("bold", True))
-            h_style.font.italic = bool(cfg.get("italic", False))
-            if "color" in cfg:
-                c = cfg["color"]
-                h_style.font.color.rgb = c if isinstance(c, RGBColor) else RGBColor(*c)
-            if "alignment" in cfg:
-                h_style.paragraph_format.alignment = cfg["alignment"]
-            if "space_before" in cfg:
-                h_style.paragraph_format.space_before = Pt(float(cfg["space_before"]))
-            if "space_after" in cfg:
-                h_style.paragraph_format.space_after = Pt(float(cfg["space_after"]))
+            _apply_heading_config(h_style, cfg)
         else:
             h_style.font.size = Pt(font_size)
             h_style.font.bold = True
 
+
+def _apply_special_styles(doc: DocumentType, font_name: str, font_size: float) -> None:
+    """Apply scaled typography to Title and Subtitle document styles."""
     for special, scale, bold in (("Title", 1.8, True), ("Subtitle", 1.2, False)):
         try:
             s = doc.styles[special]
@@ -298,3 +314,16 @@ def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None
             s.font.bold = bold
         except (KeyError, AttributeError):
             continue
+
+
+def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None:
+    """Apply profile font, spacing, and heading hierarchy across document styles."""
+    font_name = str(profile["font_name"])
+    font_size = float(profile["font_size"])
+    line_spacing = float(profile["line_spacing"])
+    space_after = float(profile["space_after"])
+    headings_cfg: dict[int, dict[str, Any]] = profile.get("headings", {})
+
+    _apply_body_styles(doc, font_name, font_size, line_spacing, space_after)
+    _apply_heading_styles(doc, font_name, font_size, headings_cfg)
+    _apply_special_styles(doc, font_name, font_size)
