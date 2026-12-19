@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed empty-password (`""`) bypass in `core_verify_document_protection` and missing password checks in `remove_protection_info`, and rejected empty passwords in protection tools.
 - Connected `core_verify_signature` to `verify_document`, hashed paragraphs and table cells excluding the trailing signature block so tamper detection works end to end.
 - Enforced `http://`, `https://`, and `mailto:` allowlisting in `core_add_hyperlink` and `batch.py` inline links.
-- Staged LibreOffice PDF conversions in a private temporary directory and verified PDF output existence before replacing target files.
+- Staged LibreOffice and `docx2pdf` PDF conversions in same-directory temporary files with non-empty output verification and symlink-safe mode preservation before atomic `os.replace`.
+- Hardened `atomic_write_target` with explicit `mode` enforcement, `reject_symlinks` guarding, and `os.lstat`-based mode copying, and enforced `0o600` permissions on `.protection` sidecar writes in `core_add_protection_info`.
 - Filtered symlinks and non-files in `list_available_documents` and verified parent directory writeability in `_check_file_writeable`.
 - Hardened `.github/workflows/release.yml` against tag/input shell injection and added explicit read-only `permissions` and `ruff format --check` to `.github/workflows/ci.yml`.
 - Upgraded locked dependencies (`fastmcp 4.2.6`, `mcp 2.3.0`, `cryptography 50.0.2`, `lxml 6.1.3`, `msoffcrypto-tool 6.1.0`, `starlette 1.10.0`, `pillow 13.0.0`) to resolve all 179 `pip-audit` advisories.

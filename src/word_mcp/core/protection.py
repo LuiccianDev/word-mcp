@@ -225,7 +225,9 @@ def core_add_protection_info(
         _encrypt_docx_file(doc_path, raw_password)
         protection_data["true_encryption"] = True
 
-    with atomic_write_target(metadata_path) as meta_tmp:
+    with atomic_write_target(
+        metadata_path, mode=0o600, reject_symlinks=True
+    ) as meta_tmp:
         with open(meta_tmp, "w", encoding="utf-8") as f:
             json.dump(protection_data, f, indent=2)
 

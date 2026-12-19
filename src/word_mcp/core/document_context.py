@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import os
-import shutil
+import stat
 import tempfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
@@ -21,17 +21,47 @@ from docx.opc.exceptions import PackageNotFoundError
 from word_mcp.exception import (
     DocumentProcessingError,
     FileOperationError,
+    SecurityError,
     ValidationError,
 )
 
 
+def copy_regular_file_mode(source_path: str | Path, dest_path: str | Path) -> None:
+    """Copy POSIX mode bits from source_path to dest_path without following symlinks.
+
+    Copies permission bits only when ``source_path`` is an existing regular file
+    (never a symlink). ``OSError`` is suppressed so missing sources or platforms
+    without POSIX permission semantics (such as Windows) do not fail.
+    """
+    try:
+        st = os.lstat(source_path)
+    except OSError:
+        return
+    if stat.S_ISREG(st.st_mode):
+        with contextlib.suppress(OSError):
+            os.chmod(dest_path, stat.S_IMODE(st.st_mode))
+
+
 @contextmanager
-def atomic_write_target(target: str | Path) -> Iterator[Path]:
+def atomic_write_target(
+    target: str | Path,
+    *,
+    mode: int | None = None,
+    reject_symlinks: bool = False,
+) -> Iterator[Path]:
     """Stage writes to a same-directory temp file and replace atomically via os.replace.
 
     Creating the temp file in ``target_path.parent`` guarantees the rename stays on
     the same filesystem, and closing the OS descriptor before yielding avoids
     Windows file-locking errors during ``doc.save()`` or ``os.replace()``.
+
+    Args:
+        target: Destination file path.
+        mode: Optional explicit POSIX permission mode (e.g. ``0o600``) to apply
+            before ``os.replace``. When omitted, mode bits are copied from an
+            existing regular target file without following symlinks.
+        reject_symlinks: If ``True``, raise ``SecurityError`` when ``target`` is
+            a symlink and remove any staged temporary file before replacement.
     """
     target_path = Path(target)
     parent = target_path.parent
@@ -39,6 +69,12 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
         raise FileOperationError(
             f"Parent directory '{parent}' does not exist.",
             suggestion="Ensure the target directory exists before saving.",
+        )
+
+    if reject_symlinks and target_path.is_symlink():
+        raise SecurityError(
+            f"Target path '{target_path}' must not be a symlink.",
+            suggestion="Remove the symlink at the target path and retry.",
         )
 
     fd, tmp_name = tempfile.mkstemp(
@@ -50,9 +86,16 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
     tmp_path = Path(tmp_name)
     try:
         yield tmp_path
-        if target_path.exists():
+        if reject_symlinks and target_path.is_symlink():
+            raise SecurityError(
+                f"Target path '{target_path}' must not be a symlink.",
+                suggestion="Remove the symlink at the target path and retry.",
+            )
+        if mode is not None:
             with contextlib.suppress(OSError):
-                shutil.copymode(target_path, tmp_path)
+                os.chmod(tmp_path, mode)
+        else:
+            copy_regular_file_mode(target_path, tmp_path)
         try:
             os.replace(tmp_path, target_path)
         except PermissionError as exc:

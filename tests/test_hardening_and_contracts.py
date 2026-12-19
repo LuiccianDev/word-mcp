@@ -794,3 +794,111 @@ def test_token_efficiency_bounds_for_search_read_and_tables(
     total_returned_rows = sum(len(t["rows"]) for t in tables_res["tables"])
     assert total_returned_rows == MAX_BULK_TABLE_ROWS_TOTAL
     assert tables_res["tables"][-1]["truncated"] is True
+
+
+def test_atomic_write_target_mode_enforcement_and_symlink_safety(
+    tmp_path: Path,
+) -> None:
+    import os
+    import stat
+
+    from word_mcp.exception import SecurityError
+
+    # Explicit mode overrides permissive existing file mode
+    sensitive = tmp_path / "secret.protection"
+    sensitive.write_text("old", encoding="utf-8")
+    if os.name == "posix":
+        os.chmod(sensitive, 0o666)
+        assert stat.S_IMODE(sensitive.stat().st_mode) == 0o666
+
+    with atomic_write_target(sensitive, mode=0o600) as tmp_target:
+        tmp_target.write_text("new-hash", encoding="utf-8")
+
+    assert sensitive.read_text(encoding="utf-8") == "new-hash"
+    if os.name == "posix":
+        assert stat.S_IMODE(sensitive.stat().st_mode) == 0o600
+
+    # Default mode=None preserves regular file mode
+    regular = tmp_path / "regular.txt"
+    regular.write_text("v1", encoding="utf-8")
+    if os.name == "posix":
+        os.chmod(regular, 0o644)
+
+    with atomic_write_target(regular) as tmp_target:
+        tmp_target.write_text("v2", encoding="utf-8")
+
+    assert regular.read_text(encoding="utf-8") == "v2"
+    if os.name == "posix":
+        assert stat.S_IMODE(regular.stat().st_mode) == 0o644
+
+    # Symlink target: mode=None must NOT copy symlink target's permissive mode
+    real_target = tmp_path / "world_readable.txt"
+    real_target.write_text("target-data", encoding="utf-8")
+    if os.name == "posix":
+        os.chmod(real_target, 0o666)
+
+    link_path = tmp_path / "link_target.txt"
+    try:
+        os.symlink(real_target, link_path)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    with atomic_write_target(link_path) as tmp_target:
+        tmp_target.write_text("replaced", encoding="utf-8")
+
+    assert not link_path.is_symlink()
+    assert link_path.read_text(encoding="utf-8") == "replaced"
+    assert real_target.read_text(encoding="utf-8") == "target-data"
+    if os.name == "posix":
+        assert stat.S_IMODE(link_path.stat().st_mode) != 0o666
+
+    # reject_symlinks=True raises SecurityError and cleans up temp files
+    reject_link = tmp_path / "reject_me.protection"
+    os.symlink(real_target, reject_link)
+    before_names = {p.name for p in tmp_path.iterdir()}
+
+    with pytest.raises(SecurityError):
+        with atomic_write_target(reject_link, mode=0o600, reject_symlinks=True) as tmp:
+            tmp.write_text("should-not-write", encoding="utf-8")
+
+    assert reject_link.is_symlink()
+    assert {p.name for p in tmp_path.iterdir()} == before_names
+
+    # TOCTOU: symlink introduced before commit is rejected and staged temp file removed
+    toctou_target = tmp_path / "toctou.protection"
+    before_toctou = {p.name for p in tmp_path.iterdir()}
+    with pytest.raises(SecurityError):
+        with atomic_write_target(
+            toctou_target, mode=0o600, reject_symlinks=True
+        ) as tmp:
+            tmp.write_text("staged-secret", encoding="utf-8")
+            os.symlink(real_target, toctou_target)
+
+    assert toctou_target.is_symlink()
+    assert {p.name for p in tmp_path.iterdir()} == before_toctou | {"toctou.protection"}
+
+
+@pytest.mark.asyncio
+async def test_add_restricted_editing_tightens_permissive_protection_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file mode assertions require a POSIX host")
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "perm_test.docx"
+    Document().save(doc_path)
+
+    sidecar = tmp_path / "perm_test.protection"
+    sidecar.write_text('{"type": "restricted"}', encoding="utf-8")
+    os.chmod(sidecar, 0o666)
+    assert stat.S_IMODE(sidecar.stat().st_mode) == 0o666
+
+    res = await protection_tools.add_restricted_editing(
+        str(doc_path), "StrongPass123!", ["Section 1"]
+    )
+    assert res["status"] == "success"
+    assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600

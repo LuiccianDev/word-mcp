@@ -11,7 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from re import Pattern
 from typing import Any
 
@@ -19,7 +19,11 @@ from docx import Document
 from docx.document import Document as DocumentType
 from docx.text.paragraph import Paragraph
 
-from word_mcp.core.document_context import atomic_write_target, document_context
+from word_mcp.core.document_context import (
+    atomic_write_target,
+    copy_regular_file_mode,
+    document_context,
+)
 from word_mcp.core.styles import (
     DEFAULT_SETTINGS,
     StyleSettings,
@@ -28,7 +32,11 @@ from word_mcp.core.styles import (
     ensure_table_style,
 )
 from word_mcp.core.tables import copy_table
-from word_mcp.exception import ConfigurationError, DocumentProcessingError
+from word_mcp.exception import (
+    ConfigurationError,
+    DocumentProcessingError,
+    FileOperationError,
+)
 from word_mcp.utils.document_utils import ensure_docx_extension
 
 
@@ -168,6 +176,22 @@ def core_merge_documents(
     return target_filename
 
 
+def _convert_with_docx2pdf(
+    convert_fn: Callable[[str, str], Any], filename: str, output_filename: str
+) -> None:
+    """Stage docx2pdf conversion in a same-directory .pdf temp file and commit atomically."""
+    with atomic_write_target(output_filename) as staged_pdf:
+        convert_fn(filename, str(staged_pdf))
+        if (
+            not staged_pdf.is_file()
+            or staged_pdf.is_symlink()
+            or staged_pdf.stat().st_size == 0
+        ):
+            raise RuntimeError(
+                "docx2pdf exited without producing a non-empty PDF output file."
+            )
+
+
 def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> str:
     """Convert a Word document to PDF format."""
     filename = os.path.abspath(filename)
@@ -189,13 +213,15 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
         try:
             from docx2pdf import convert
 
-            convert(filename, output_filename)
+            _convert_with_docx2pdf(convert, filename, output_filename)
             return output_filename
         except ImportError as exc:
             raise ConfigurationError(
                 "docx2pdf is required for PDF conversion on Windows.",
                 suggestion="Install docx2pdf and ensure Microsoft Word is available.",
             ) from exc
+        except FileOperationError:
+            raise
         except Exception as exc:
             raise DocumentProcessingError(
                 f"PDF conversion failed: {exc}",
@@ -237,6 +263,7 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                             "LibreOffice exited cleanly without producing a PDF output file."
                         )
 
+                    copy_regular_file_mode(output_filename, staged_pdf)
                     os.replace(staged_pdf, output_filename)
                 return output_filename
             except (subprocess.SubprocessError, FileNotFoundError) as exc:
@@ -246,13 +273,15 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
         try:
             from docx2pdf import convert
 
-            convert(filename, output_filename)
+            _convert_with_docx2pdf(convert, filename, output_filename)
             return output_filename
         except ImportError as exc:
             raise ConfigurationError(
                 f"PDF conversion requires LibreOffice or docx2pdf ({last_error}).",
                 suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
             ) from exc
+        except FileOperationError:
+            raise
         except Exception as exc:
             raise DocumentProcessingError(
                 f"PDF conversion failed. LibreOffice error: {last_error}. Fallback error: {exc}",
