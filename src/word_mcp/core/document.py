@@ -5,13 +5,13 @@ This module provides functionality for document lifecycle management,
 including creation, copying, merging, and conversion.
 """
 
-import os
 import platform
 import re
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
+from pathlib import Path
 from re import Pattern
 from typing import Any
 
@@ -82,14 +82,16 @@ def core_copy_document(
 ) -> str:
     """Create a copy of a Word document atomically, raising on failure."""
     source_filename = ensure_docx_extension(source_filename)
-    if not os.path.exists(source_filename):
+    source_path = Path(source_filename)
+    if not source_path.exists():
         raise FileNotFoundError(f"Source document '{source_filename}' does not exist.")
 
     if destination_filename:
         dest_path = ensure_docx_extension(destination_filename)
     else:
-        base, ext = os.path.splitext(source_filename)
-        dest_path = f"{base}_copy{ext}"
+        dest_path = str(
+            source_path.with_name(f"{source_path.stem}_copy{source_path.suffix}")
+        )
 
     with atomic_write_target(dest_path) as tmp_path:
         shutil.copy2(source_filename, str(tmp_path))
@@ -170,18 +172,21 @@ def core_merge_documents(
 
 def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> str:
     """Convert a Word document to PDF format."""
-    filename = os.path.abspath(filename)
+    source_path = Path(filename).resolve()
+    filename = str(source_path)
     if not output_filename:
-        base_name, _ = os.path.splitext(filename)
-        output_filename = f"{base_name}.pdf"
+        output_path = source_path.with_suffix(".pdf")
     elif not output_filename.lower().endswith(".pdf"):
-        output_filename = f"{output_filename}.pdf"
+        output_path = Path(f"{output_filename}.pdf")
+    else:
+        output_path = Path(output_filename)
 
-    if not os.path.isabs(output_filename):
-        output_filename = os.path.abspath(output_filename)
+    if not output_path.is_absolute():
+        output_path = output_path.resolve()
 
-    output_dir = os.path.dirname(output_filename) or os.path.abspath(".")
-    os.makedirs(output_dir, exist_ok=True)
+    output_filename = str(output_path)
+    output_dir = output_path.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     system = platform.system()
 
@@ -213,7 +218,7 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
         for cmd_name in lo_commands:
             try:
                 with tempfile.TemporaryDirectory(
-                    dir=output_dir, prefix=".word_mcp_pdf_"
+                    dir=str(output_dir), prefix=".word_mcp_pdf_"
                 ) as staging_dir:
                     cmd = [
                         cmd_name,
@@ -228,16 +233,15 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                         cmd, capture_output=True, text=True, timeout=60, check=True
                     )
 
-                    base_name = os.path.basename(filename)
-                    pdf_base_name = os.path.splitext(base_name)[0] + ".pdf"
-                    staged_pdf = os.path.join(staging_dir, pdf_base_name)
+                    pdf_base_name = f"{source_path.stem}.pdf"
+                    staged_pdf = Path(staging_dir) / pdf_base_name
 
-                    if not os.path.isfile(staged_pdf):
+                    if not staged_pdf.is_file():
                         raise subprocess.SubprocessError(
                             "LibreOffice exited cleanly without producing a PDF output file."
                         )
 
-                    os.replace(staged_pdf, output_filename)
+                    staged_pdf.replace(output_path)
                 return output_filename
             except (subprocess.SubprocessError, FileNotFoundError) as exc:
                 last_error = exc

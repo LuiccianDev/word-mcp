@@ -4,7 +4,7 @@ This module provides functions to manipulate various types of content
 in Word documents, including headings, paragraphs, and images.
 """
 
-import os
+from pathlib import Path
 from typing import Any
 
 from docx.document import Document as DocumentType
@@ -93,7 +93,7 @@ def core_add_picture(
         doc.add_picture(image_path)
 
     return {
-        "image_name": os.path.basename(image_path),
+        "image_name": Path(image_path).name,
         "image_path": image_path,
         "width_inches": width,
     }

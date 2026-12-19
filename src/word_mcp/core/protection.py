@@ -8,7 +8,6 @@ import hmac
 import io
 import json
 import logging
-import os
 import secrets
 from pathlib import Path
 from typing import Any
@@ -94,16 +93,14 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 def _resolve_metadata_path(doc_path: str) -> Path:
     """Resolve sibling .protection sidecar path within WORD_MCP_DIRS, rejecting symlinks."""
-    base_path, _ = os.path.splitext(doc_path)
-    raw_meta = f"{base_path}.protection"
-    raw_path_obj = Path(raw_meta)
+    raw_path_obj = Path(doc_path).with_suffix(".protection")
     resolved_parent = resolve_sandboxed_path(
         raw_path_obj.parent, param_name="metadata_path"
     )
     unresolved_leaf = resolved_parent / raw_path_obj.name
     if unresolved_leaf.is_symlink():
         raise SecurityError(
-            f"Protection metadata path '{raw_meta}' must not be a symlink.",
+            f"Protection metadata path '{raw_path_obj}' must not be a symlink.",
             suggestion="Remove the symlinked .protection file and re-apply protection.",
         )
     return resolve_sandboxed_path(unresolved_leaf, param_name="metadata_path")
@@ -120,7 +117,7 @@ def _read_protection_metadata(metadata_path: Path) -> dict[str, Any]:
         raise DocumentProcessingError(
             f"Protection metadata '{metadata_path}' exceeds maximum allowed size."
         )
-    with open(metadata_path, encoding="utf-8") as f:
+    with metadata_path.open(encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
         raise DocumentProcessingError("Protection metadata must be a JSON object.")
@@ -158,7 +155,7 @@ def _encrypt_docx_file(
     import msoffcrypto
 
     try:
-        with open(doc_path, "rb") as f:
+        with Path(doc_path).open("rb") as f:
             office_file = msoffcrypto.OfficeFile(f)
             if reject_if_encrypted and office_file.is_encrypted():
                 raise DocumentProcessingError(
@@ -226,7 +223,7 @@ def core_add_protection_info(
         protection_data["true_encryption"] = True
 
     with atomic_write_target(metadata_path) as meta_tmp:
-        with open(meta_tmp, "w", encoding="utf-8") as f:
+        with meta_tmp.open("w", encoding="utf-8") as f:
             json.dump(protection_data, f, indent=2)
 
     return True
@@ -239,7 +236,7 @@ def core_protect_document(filename: str, password: str) -> dict[str, Any]:
 
     try:
         if metadata_path.exists() or metadata_path.is_symlink():
-            os.remove(metadata_path)
+            metadata_path.unlink()
     except OSError as e:
         raise FileOperationError(
             f"Failed to remove stale protection metadata: {e}"
@@ -253,7 +250,7 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
     import msoffcrypto
 
     try:
-        with open(filename, "rb") as f:
+        with Path(filename).open("rb") as f:
             office_file = msoffcrypto.OfficeFile(f)
             if not office_file.is_encrypted():
                 raise DocumentProcessingError(
@@ -301,7 +298,7 @@ def core_verify_document_protection(
         import msoffcrypto
 
         try:
-            with open(doc_path, "rb") as f:
+            with Path(doc_path).open("rb") as f:
                 office_file = msoffcrypto.OfficeFile(f)
                 if office_file.is_encrypted():
                     if password is not None:
@@ -503,7 +500,7 @@ def remove_protection_info(
             ) as exc:
                 return False, f"Failed to decrypt document: {exc}"
 
-        os.remove(metadata_path)
+        metadata_path.unlink()
         return True, "Protection removed successfully"
     except Exception as exc:
         return False, f"Error removing protection: {exc}"

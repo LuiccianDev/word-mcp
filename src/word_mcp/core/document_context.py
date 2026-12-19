@@ -54,7 +54,7 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
             with contextlib.suppress(OSError):
                 shutil.copymode(target_path, tmp_path)
         try:
-            os.replace(tmp_path, target_path)
+            tmp_path.replace(target_path)
         except PermissionError as exc:
             raise FileOperationError(
                 f"Cannot replace target file '{target_path}': {exc}",
@@ -71,14 +71,15 @@ def document_context(
     filename: str | Path, mode: str = "read"
 ) -> Generator[DocumentType, None, None]:
     """Single-open Document lifecycle manager with atomic write on mode='write'."""
-    target = os.fspath(filename)
+    target_path = Path(filename)
+    target = str(target_path)
     if mode not in ("read", "write"):
         raise ValidationError(f"Unsupported document_context mode: '{mode}'.")
-    if not os.path.exists(target) and mode == "read":
+    if not target_path.exists() and mode == "read":
         raise DocumentProcessingError(f"Document not found: {target}")
 
     try:
-        if os.path.exists(target):
+        if target_path.exists():
             doc = Document(target)
         else:
             doc = Document()
@@ -86,7 +87,7 @@ def document_context(
         yield doc
 
         if mode == "write":
-            with atomic_write_target(target) as tmp_path:
+            with atomic_write_target(target_path) as tmp_path:
                 doc.save(str(tmp_path))
 
     except PackageNotFoundError as exc:

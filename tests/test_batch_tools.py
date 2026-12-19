@@ -69,7 +69,7 @@ class TestBatchTools(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result["status"], "success")
-        self.assertTrue(os.path.exists(self.doc_path))
+        self.assertTrue(Path(self.doc_path).exists())
         self.assertGreater(result["total_elements"], 5)
         self.assertIn("headings", result["summary"])
 
@@ -118,7 +118,7 @@ Texto después del salto de página.
         )
 
         self.assertEqual(result["status"], "success")
-        self.assertTrue(os.path.exists(self.doc_path))
+        self.assertTrue(Path(self.doc_path).exists())
 
         doc = Document(self.doc_path)
         self.assertGreaterEqual(len(doc.paragraphs), 4)
@@ -186,9 +186,8 @@ Texto después del salto de página.
         png_bytes = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
         )
-        img_path = os.path.join(self.temp_dir.name, "pixel.png")
-        with open(img_path, "wb") as fh:
-            fh.write(png_bytes)
+        img_path = Path(self.temp_dir.name) / "pixel.png"
+        img_path.write_bytes(png_bytes)
 
         result = await batch_tools.build_document(
             filename=self.doc_path,
@@ -196,7 +195,7 @@ Texto después del salto de página.
                 {"type": "callout", "title": "NOTE", "text": "Important detail"},
                 {
                     "type": "image",
-                    "path": img_path,
+                    "path": str(img_path),
                     "width": 1.5,
                     "caption": "Figure 1",
                     "alignment": "center",
@@ -215,7 +214,7 @@ Texto después del salto de página.
 
         bad = await batch_tools.build_document(
             filename=self.doc_path,
-            elements=[{"type": "image", "path": img_path, "width": -1}],
+            elements=[{"type": "image", "path": str(img_path), "width": -1}],
         )
         self.assertEqual(bad["status"], "error")
 

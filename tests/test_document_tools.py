@@ -33,7 +33,7 @@ async def test_create_document(tmp_path: Path) -> None:
     )
     assert result["status"] == "success"
     assert isinstance(result, dict)
-    assert os.path.exists(file_path)
+    assert file_path.exists()
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -72,7 +72,7 @@ async def test_copy_document(temp_docx_file: str, tmp_path: Path) -> None:
     dest_path = tmp_path / "copied_document.docx"
     result = await document_tools.copy_document(temp_docx_file, str(dest_path))
     assert result["status"] == "success"
-    assert os.path.exists(dest_path)
+    assert dest_path.exists()
 
 
 @pytest.mark.asyncio  # type: ignore[misc]

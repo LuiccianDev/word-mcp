@@ -6,7 +6,7 @@ Word documents with security checks for file system access.
 
 from __future__ import annotations
 
-import os
+from pathlib import Path
 from typing import Any
 
 from word_mcp.core import (
@@ -56,11 +56,12 @@ async def get_document_info(
     filename: str, response_format: str = "markdown"
 ) -> dict[str, Any]:
     """Get information about a Word document."""
+    file_path = Path(filename)
     with document_context(filename, mode="read") as doc:
         properties: dict[str, Any] = core_get_core_properties(doc)
-        properties["filename"] = os.path.basename(filename)
-        properties["path"] = os.path.abspath(filename)
-        properties["size_kb"] = round(os.path.getsize(filename) / 1024, 2)
+        properties["filename"] = file_path.name
+        properties["path"] = str(file_path.resolve())
+        properties["size_kb"] = round(file_path.stat().st_size / 1024, 2)
 
     return {
         "status": "success",
@@ -116,26 +117,26 @@ async def list_available_documents(
 
     all_documents = []
     for search_dir in search_directories:
-        if not os.path.exists(search_dir):
+        search_path = Path(search_dir)
+        if not search_path.exists():
             continue
 
-        docx_files = [
-            f
-            for f in os.listdir(search_dir)
-            if f.lower().endswith(".docx") and not f.startswith("~$")
+        docx_entries = [
+            entry
+            for entry in search_path.iterdir()
+            if entry.name.lower().endswith(".docx") and not entry.name.startswith("~$")
         ]
-        for file in sorted(docx_files):
-            file_path = os.path.join(search_dir, file)
-            if os.path.islink(file_path) or not os.path.isfile(file_path):
+        for file_path in sorted(docx_entries, key=lambda entry: entry.name):
+            if file_path.is_symlink() or not file_path.is_file():
                 continue
             try:
                 resolved = resolve_sandboxed_path(file_path)
-                size_kb = os.path.getsize(resolved) / 1024
+                size_kb = resolved.stat().st_size / 1024
             except (OSError, SecurityError, ValidationError):
                 continue
             all_documents.append(
                 {
-                    "name": file,
+                    "name": file_path.name,
                     "path": str(resolved),
                     "size_kb": round(size_kb, 2),
                     "source_directory": search_dir,

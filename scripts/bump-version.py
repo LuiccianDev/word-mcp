@@ -152,13 +152,15 @@ def bump_files(new_version: str, repo_root: Path, dry_run: bool = False) -> None
 
     # 5. Export to GITHUB_OUTPUT if running in GitHub Actions
     github_output = os.environ.get("GITHUB_OUTPUT")
-    if github_output and Path(github_output).is_file():
-        with open(github_output, "a", encoding="utf-8") as f:
-            f.write(f"version={new_version}\n")
-            f.write(f"tag=v{new_version}\n")
-        print(
-            f"  [OK] Exported version={new_version} and tag=v{new_version} to $GITHUB_OUTPUT"
-        )
+    if github_output:
+        github_output_path = Path(github_output)
+        if github_output_path.is_file():
+            with github_output_path.open("a", encoding="utf-8") as f:
+                f.write(f"version={new_version}\n")
+                f.write(f"tag=v{new_version}\n")
+            print(
+                f"  [OK] Exported version={new_version} and tag=v{new_version} to $GITHUB_OUTPUT"
+            )
 
 
 def main() -> None:

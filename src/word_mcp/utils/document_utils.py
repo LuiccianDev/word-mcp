@@ -100,12 +100,12 @@ def create_document_copy(
     source_path: str, dest_path: str | None = None
 ) -> tuple[bool, str, str | None]:
     """Create a copy of a document atomically via sibling temp replacement."""
-    if not os.path.exists(source_path):
+    source = Path(source_path)
+    if not source.exists():
         return False, f"Source document '{source_path}' does not exist.", None
 
     if not dest_path:
-        base, ext = os.path.splitext(source_path)
-        dest_path = f"{base}_copy{ext}"
+        dest_path = str(source.with_name(f"{source.stem}_copy{source.suffix}"))
 
     target = Path(dest_path)
     if not target.parent.exists():
@@ -120,7 +120,7 @@ def create_document_copy(
     tmp_path = Path(tmp_name)
     try:
         shutil.copy2(source_path, str(tmp_path))
-        os.replace(tmp_path, target)
+        tmp_path.replace(target)
         return True, f"Document successfully copied to '{dest_path}'.", dest_path
     except (OSError, shutil.Error) as exc:
         with contextlib.suppress(OSError):

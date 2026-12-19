@@ -1,4 +1,4 @@
-import os
+from pathlib import Path
 
 import pytest
 from docx import Document
@@ -55,7 +55,7 @@ def test_core_create_document_with_custom_styles(tmp_path):
 
     core_create_document(filename, style_settings=custom_settings)
 
-    assert os.path.exists(filename)
+    assert Path(filename).exists()
     doc = Document(filename)
 
     h1_style = doc.styles["Heading 1"]

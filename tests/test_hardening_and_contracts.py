@@ -517,8 +517,6 @@ async def test_protection_empty_password_signature_tamper_and_sidecar_hardening(
 async def test_protection_sidecar_symlink_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import os
-
     monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
     doc_path = tmp_path / "linked.docx"
     Document().save(doc_path)
@@ -527,7 +525,7 @@ async def test_protection_sidecar_symlink_rejected(
     meta_link = tmp_path / "linked.protection"
 
     try:
-        os.symlink(outside_secret, meta_link)
+        meta_link.symlink_to(outside_secret)
     except (OSError, NotImplementedError):
         pytest.skip("Symlink creation requires elevated privileges on this host")
 

@@ -92,6 +92,7 @@ select = [
     "W",   # pycodestyle warnings
     "F",   # pyflakes
     "I",   # isort
+    "PTH", # flake8-use-pathlib
 ]
 ignore = [
     "W291",  # trailing whitespace
