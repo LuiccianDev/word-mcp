@@ -136,9 +136,15 @@ async def format_table(
         if shading is not None:
             table_shading = [list(row) for row in shading]
 
-        success = apply_table_style(
-            table, has_header_row or False, border_style, table_shading
-        )
+        try:
+            success = apply_table_style(
+                table, has_header_row or False, border_style, table_shading
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            detail = str(exc).strip() or type(exc).__name__
+            raise DocumentProcessingError(
+                f"Failed to apply table style to table at index {t_index}: {detail}"
+            ) from exc
         if not success:
             raise DocumentProcessingError(
                 f"Failed to apply table style to table at index {t_index}"

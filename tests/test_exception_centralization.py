@@ -62,7 +62,7 @@ class TestExceptionTool:
         """Test get_error_info with ValidationError."""
         error_info = ExceptionTool.get_error_info(ValidationError("invalid"))
         assert error_info["error_type"] == "validation"
-        assert error_info["recoverable"] is False
+        assert error_info["recoverable"] is True
 
     def test_get_error_info_file_operation_error(self):
         """Test get_error_info with FileOperationError."""
@@ -214,3 +214,37 @@ def test_oserror_subclasses_not_shadowed_by_oserror():
     os_info = ExceptionTool.get_error_info(OSError("generic io"))
     assert os_info["error_type"] == "file_operation"
     assert os_info["recoverable"] is True
+
+
+def test_unrecognized_image_and_input_exception_mapping():
+    from docx.image.exceptions import UnrecognizedImageError
+
+    img_err = UnrecognizedImageError()
+    img_info = ExceptionTool.get_error_info(img_err)
+    assert img_info["error_type"] == "document_processing"
+    assert img_info["recoverable"] is True
+    assert img_info["message"].strip() != ""
+
+    img_op = ExceptionTool.to_operation_error(img_err)
+    assert img_op.error_type == "document_processing"
+    assert img_op.recoverable is True
+    assert img_op.message.strip() != ""
+    assert img_op.suggestion is not None and "image" in img_op.suggestion.lower()
+
+    for exc in (
+        TypeError("expected str"),
+        AttributeError("'int' object has no attribute 'lower'"),
+        ValueError("bad value"),
+        IndexError("out of range"),
+        KeyError("missing"),
+    ):
+        info = ExceptionTool.get_error_info(exc)
+        assert info["error_type"] == "validation"
+        assert info["recoverable"] is True
+        op = ExceptionTool.to_operation_error(exc)
+        assert op.suggestion is not None
+
+    empty_val = ExceptionTool.get_error_info(ValueError(""))
+    assert empty_val["message"] == "ValueError"
+    empty_unknown = ExceptionTool.get_error_info(RuntimeError(""))
+    assert empty_unknown["message"] == "RuntimeError"

@@ -19,6 +19,7 @@ from docx import Document
 from docx.document import Document as DocumentType
 from docx.text.paragraph import Paragraph
 
+from word_mcp.core.content import validate_paragraph_index
 from word_mcp.core.document_context import atomic_write_target, document_context
 from word_mcp.core.styles import (
     DEFAULT_SETTINGS,
@@ -275,10 +276,7 @@ def core_get_paragraph_text(doc: DocumentType, paragraph_index: int) -> dict[str
     Returns:
         Dictionary with paragraph text and metadata.
     """
-    if not 0 <= paragraph_index < len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
-
-    paragraph: Paragraph = doc.paragraphs[paragraph_index]
+    paragraph: Paragraph = validate_paragraph_index(doc, paragraph_index)
 
     return {
         "index": paragraph_index,

@@ -190,6 +190,29 @@ def _ensure_writeable(resolved: Path) -> None:
         )
 
 
+def get_active_tool_mode() -> str:
+    """Return the active tool mode ('compound' or 'full'), falling back safely to 'compound'."""
+    from word_mcp.tools.register_tools import get_tool_mode
+
+    try:
+        return get_tool_mode()
+    except ValueError:
+        return "compound"
+
+
+def _missing_docx_suggestion() -> str:
+    """Return a mode-appropriate suggestion when a target .docx file does not exist."""
+    if get_active_tool_mode() == "full":
+        return (
+            "Verify the path with list_available_documents, or create the document "
+            "first using create_document or build_document."
+        )
+    return (
+        "Verify the path with word_document (action='list'), or create the document "
+        "first using word_document (action='create') or build_document."
+    )
+
+
 def _require_docx_suffix(resolved: Path, param_name: str, is_existing: bool) -> None:
     if resolved.suffix.lower() != ".docx":
         hint = (
@@ -254,8 +277,7 @@ def validate_path(
 
     if not resolved.exists():
         suggestion = (
-            "Verify the path with list_available_documents, or create the document "
-            "first using create_document or build_document."
+            _missing_docx_suggestion()
             if policy.require_docx
             else "Verify the file path exists within WORD_MCP_DIRS."
         )

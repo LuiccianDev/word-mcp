@@ -118,7 +118,7 @@ async def test_sandbox_rejects_empty_whitespace_and_nul_paths(
 ) -> None:
     for bad_path in ("", "   ", f"{tmp_path / 'bad'}\x00.docx"):
         res = await document_tools.get_document_text(bad_path)
-        _assert_canonical_error(res, error_type="validation", recoverable=False)
+        _assert_canonical_error(res, error_type="validation", recoverable=True)
 
 
 @pytest.mark.asyncio
@@ -146,18 +146,18 @@ async def test_unified_operation_error_shape_across_tools(tmp_path: Path) -> Non
     doc.save(doc_path)
 
     empty_props = await property_tools.set_core_properties(str(doc_path))
-    _assert_canonical_error(empty_props, error_type="validation", recoverable=False)
+    _assert_canonical_error(empty_props, error_type="validation", recoverable=True)
 
     empty_sections = await protection_tools.add_restricted_editing(
         str(doc_path), "pw", []
     )
-    _assert_canonical_error(empty_sections, error_type="validation", recoverable=False)
+    _assert_canonical_error(empty_sections, error_type="validation", recoverable=True)
 
     not_found_replace = await content_tools.search_and_replace(
         str(doc_path), "absent_token", "replacement"
     )
     _assert_canonical_error(
-        not_found_replace, error_type="validation", recoverable=False
+        not_found_replace, error_type="validation", recoverable=True
     )
 
     missing_batch = await batch_tools.batch_add_content(
@@ -172,7 +172,7 @@ async def test_unified_operation_error_shape_across_tools(tmp_path: Path) -> Non
         filename=str(tmp_path / "a.docx"),
         file_path=str(tmp_path / "b.docx"),
     )
-    _assert_canonical_error(conflict_batch, error_type="validation", recoverable=False)
+    _assert_canonical_error(conflict_batch, error_type="validation", recoverable=True)
 
     rel_alias = await batch_tools.build_document(
         file_path=str(tmp_path / "subdir" / "alias_no_ext"),
@@ -280,7 +280,7 @@ async def test_verify_document_on_unprotected_and_encrypted_docx(
     assert enc_verify_ok["success"] is True
 
     bad_unprotect = await protection_tools.unprotect_document(str(doc_path), "wrong")
-    _assert_canonical_error(bad_unprotect, error_type="validation", recoverable=False)
+    _assert_canonical_error(bad_unprotect, error_type="validation", recoverable=True)
 
     ok_unprotect = await protection_tools.unprotect_document(str(doc_path), "s3cr3t")
     assert ok_unprotect["status"] == "success"
@@ -388,7 +388,7 @@ async def test_thermos_edge_cases_batch_image_positional_dir_and_corrupt_verify(
         filename=str(tmp_path / "out.docx"),
         elements=[{"type": "image", "path": f"{tmp_path / 'bad'}\x00.png"}],
     )
-    _assert_canonical_error(bad_img_nul, error_type="validation", recoverable=False)
+    _assert_canonical_error(bad_img_nul, error_type="validation", recoverable=True)
 
     missing_img = await batch_tools.build_document(
         filename=str(tmp_path / "out2.docx"),
@@ -400,12 +400,12 @@ async def test_thermos_edge_cases_batch_image_positional_dir_and_corrupt_verify(
         str(tmp_path / "a.docx"),
         file_path=str(tmp_path / "b.docx"),
     )
-    _assert_canonical_error(pos_conflict, error_type="validation", recoverable=False)
+    _assert_canonical_error(pos_conflict, error_type="validation", recoverable=True)
 
     dir_as_docx = tmp_path / "folder.docx"
     dir_as_docx.mkdir()
     dir_read = await document_tools.get_document_text(str(dir_as_docx))
-    _assert_canonical_error(dir_read, error_type="validation", recoverable=False)
+    _assert_canonical_error(dir_read, error_type="validation", recoverable=True)
 
     empty_docx = tmp_path / "empty.docx"
     empty_docx.write_bytes(b"")
@@ -432,7 +432,7 @@ async def test_security_unc_device_and_reserved_names_rejected_before_resolve(
 
     for reserved_name in ("CON.docx", "NUL.docx", "COM1.docx"):
         res = await document_tools.create_document(str(tmp_path / reserved_name))
-        _assert_canonical_error(res, error_type="validation", recoverable=False)
+        _assert_canonical_error(res, error_type="validation", recoverable=True)
 
 
 @pytest.mark.asyncio
@@ -554,7 +554,7 @@ async def test_hyperlink_scheme_allowlist_and_unique_bookmark_ids(
         "smb://attacker/share",
     ):
         bad = await content_tools.add_hyperlink(str(doc_path), 0, "Bad", url=unsafe)
-        _assert_canonical_error(bad, error_type="validation", recoverable=False)
+        _assert_canonical_error(bad, error_type="validation", recoverable=True)
 
     ok_https = await content_tools.add_hyperlink(
         str(doc_path), 0, "Safe", url="https://example.com"
@@ -583,12 +583,12 @@ async def test_resource_caps_and_list_available_documents_hygiene(
     Document().save(doc_path)
 
     bad_table = await content_tools.add_table(str(doc_path), rows=50_000, cols=10)
-    _assert_canonical_error(bad_table, error_type="validation", recoverable=False)
+    _assert_canonical_error(bad_table, error_type="validation", recoverable=True)
 
     bad_fn = await footnote_tools.customize_footnote_style(
         str(doc_path), start_number=100_000
     )
-    _assert_canonical_error(bad_fn, error_type="validation", recoverable=False)
+    _assert_canonical_error(bad_fn, error_type="validation", recoverable=True)
 
     (tmp_path / "folder.docx").mkdir()
     listed = await document_tools.list_available_documents(directory=str(tmp_path))

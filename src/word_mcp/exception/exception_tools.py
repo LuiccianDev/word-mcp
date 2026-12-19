@@ -10,6 +10,7 @@ import logging
 import sys
 from typing import Any
 
+from docx.image.exceptions import UnrecognizedImageError
 from docx.opc.exceptions import PackageNotFoundError
 
 from ..models.response_models import OperationError
@@ -39,9 +40,14 @@ class ExceptionTool:
             "error_type": "document_processing",
             "recoverable": True,
         },
+        UnrecognizedImageError: {
+            "error_type": "document_processing",
+            "recoverable": True,
+            "default_message": "Unrecognized or unsupported image format.",
+        },
         ValidationError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
         },
         FileOperationError: {
             "error_type": "file_operation",
@@ -57,15 +63,23 @@ class ExceptionTool:
         },
         ValueError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
+        },
+        TypeError: {
+            "error_type": "validation",
+            "recoverable": True,
+        },
+        AttributeError: {
+            "error_type": "validation",
+            "recoverable": True,
         },
         IndexError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
         },
         KeyError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
         },
         PackageNotFoundError: {
             "error_type": "document_processing",
@@ -100,19 +114,21 @@ class ExceptionTool:
             Dictionary with error_type, recoverable, and message.
         """
         exc_type = type(exception)
+        raw_message = str(exception)
 
         for exc_class, info in ExceptionTool.EXCEPTION_MAPPING.items():
             if issubclass(exc_type, exc_class):
+                fallback = info.get("default_message") or exc_type.__name__
                 return {
                     "error_type": info["error_type"],
                     "recoverable": info["recoverable"],
-                    "message": str(exception),
+                    "message": raw_message if raw_message.strip() else fallback,
                 }
 
         return {
             "error_type": "unknown",
             "recoverable": True,
-            "message": str(exception),
+            "message": raw_message if raw_message.strip() else exc_type.__name__,
         }
 
     @staticmethod
@@ -196,6 +212,11 @@ class ExceptionTool:
     @staticmethod
     def _get_suggestion(error_type: str, exception: Exception) -> str | None:
         """Get a helpful suggestion based on error type."""
+        if isinstance(exception, UnrecognizedImageError):
+            return (
+                "Provide a valid, non-corrupted image file in a supported format "
+                "(PNG, JPEG, GIF, BMP, TIFF, or WMF)."
+            )
         suggestions = {
             "security_violation": (
                 "Move the target file into an allowed directory or configure "

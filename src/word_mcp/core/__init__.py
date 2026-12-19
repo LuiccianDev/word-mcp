@@ -16,6 +16,7 @@ from word_mcp.core.content import (
     core_add_table_of_contents,
     core_delete_paragraph,
     core_find_and_replace_text,
+    validate_paragraph_index,
 )
 from word_mcp.core.document import (
     core_convert_to_pdf,
@@ -76,6 +77,7 @@ __all__ = [
     "core_delete_paragraph",
     "core_add_table_of_contents",
     "core_find_and_replace_text",
+    "validate_paragraph_index",
     # documents
     "core_create_document",
     "core_copy_document",

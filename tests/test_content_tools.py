@@ -175,3 +175,95 @@ async def test_batch_edit_document_applies_ops_and_rejects_invalid(
         operations=[{"op": "delete_paragraph", "paragraph_index": None}],
     )
     assert bad_idx["status"] == "error"
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_search_and_replace_suggestion_respects_tool_mode(
+    temp_docx_file: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test search_and_replace no-match suggestion adapts to compound vs full mode."""
+    monkeypatch.delenv("WORD_MCP_TOOLS", raising=False)
+    monkeypatch.delenv("WORD_MCP_TOOL_MODE", raising=False)
+    res_compound = await content_tools.search_and_replace(
+        temp_docx_file, "nonexistent-needle", "replacement"
+    )
+    assert res_compound["status"] == "error"
+    assert res_compound["error_type"] == "validation"
+    assert res_compound["recoverable"] is True
+    assert "word_document" in res_compound["suggestion"]
+    assert "find_text" in res_compound["suggestion"]
+    assert "find_text_in_document" not in res_compound["suggestion"]
+
+    monkeypatch.setenv("WORD_MCP_TOOLS", "full")
+    res_full = await content_tools.search_and_replace(
+        temp_docx_file, "nonexistent-needle", "replacement"
+    )
+    assert res_full["status"] == "error"
+    assert "find_text_in_document" in res_full["suggestion"]
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_paragraph_index_errors_on_empty_and_nonempty_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test empty documents report 'Document contains no paragraphs' instead of '(0--1)'."""
+    from word_mcp.core.document import core_get_paragraph_text
+    from word_mcp.core.footnotes import core_add_endnote, core_add_footnote
+    from word_mcp.core.formatting import core_format_text
+    from word_mcp.core.links import core_add_bookmark, core_add_hyperlink
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    empty_path = tmp_path / "empty.docx"
+    Document().save(empty_path)
+
+    del_res = await content_tools.delete_paragraph(str(empty_path), 0)
+    assert del_res["status"] == "error"
+    assert del_res["error_type"] == "validation"
+    assert del_res["recoverable"] is True
+    assert "Document contains no paragraphs" in del_res["message"]
+    assert "(0--1)" not in del_res["message"]
+
+    for op in (
+        {"op": "replace_paragraph", "paragraph_index": 0, "text": "x"},
+        {"op": "insert_after_paragraph", "paragraph_index": 0, "text": "x"},
+    ):
+        batch_res = await content_tools.batch_edit_document(
+            str(empty_path), operations=[op]
+        )
+        assert batch_res["status"] == "error"
+        assert "Document contains no paragraphs" in batch_res["message"]
+        assert "(0--1)" not in batch_res["message"]
+
+    empty_doc = Document()
+    for fn in (
+        lambda: core_get_paragraph_text(empty_doc, 0),
+        lambda: core_format_text(empty_doc, 0, 0, 1, bold=True),
+        lambda: core_add_bookmark(empty_doc, 0, "bm"),
+        lambda: core_add_hyperlink(empty_doc, 0, "link", url="https://example.com"),
+        lambda: core_add_footnote(empty_doc, 0, "note"),
+        lambda: core_add_endnote(empty_doc, 0, "note"),
+    ):
+        with pytest.raises(IndexError, match="Document contains no paragraphs"):
+            fn()
+
+    one_para_doc = Document()
+    one_para_doc.add_paragraph("Only paragraph")
+    with pytest.raises(IndexError, match=r"Paragraph index 2 is out of range \(0-0\)"):
+        core_get_paragraph_text(one_para_doc, 2)
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_add_picture_unrecognized_image_returns_structured_error(
+    temp_docx_file: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test invalid image data maps UnrecognizedImageError to document_processing."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    bad_image = tmp_path / "corrupt.png"
+    bad_image.write_bytes(b"not a real image")
+
+    result = await content_tools.add_picture(temp_docx_file, str(bad_image))
+    assert result["status"] == "error"
+    assert result["error_type"] == "document_processing"
+    assert result["recoverable"] is True
+    assert isinstance(result["message"], str) and result["message"].strip() != ""
+    assert isinstance(result["suggestion"], str) and result["suggestion"].strip() != ""

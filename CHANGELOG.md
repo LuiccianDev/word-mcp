@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgraded locked dependencies (`fastmcp 4.2.6`, `mcp 2.3.0`, `cryptography 50.0.2`, `lxml 6.1.3`, `msoffcrypto-tool 6.1.0`, `starlette 1.10.0`, `pillow 13.0.0`) to resolve all 179 `pip-audit` advisories.
 
 ### Fixed
+- Mapped `UnrecognizedImageError` (`document_processing`), `TypeError`, and `AttributeError` (`validation`) in `ExceptionTool.EXCEPTION_MAPPING`, marked input validation errors as `recoverable: True`, and added non-empty fallback messages when `str(exception)` is blank.
+- Adapted missing-document and `search_and_replace` suggestions to the active `WORD_MCP_TOOLS` mode (`compound` vs `full`), centralized `validate_paragraph_index` to report `"Document contains no paragraphs"` on empty documents, added element index/type/field validation diagnostics in `render_elements_batch`/`render_element`, and propagated root-cause exceptions from `apply_table_style` into `format_table`.
 - Replaced `print()` warnings in `core/styles.py` with `logger.warning` so `stdio` JSON-RPC framing is never corrupted, and normalized hex color / `Pt()` size handling in `create_style`.
 - Enforced resource caps on table dimensions, batch elements, list nesting depth, and footnote `start_number`, and wired `font_name`/`font_size` in `customize_footnote_style`.
 - Preserved sibling run styling in `core_format_text`, supported cross-run and header/footer replacement with accurate counts in `core_find_and_replace_text`, and preserved multi-run formatting and interleaved table order in `core_merge_documents`.

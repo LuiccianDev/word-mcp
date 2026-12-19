@@ -34,6 +34,7 @@ from word_mcp.models.response_models import (
 from word_mcp.validation.document_validators import (
     PathAccess,
     PathRule,
+    get_active_tool_mode,
     tool_boundary,
     validate_docx_write,
 )
@@ -195,9 +196,14 @@ async def search_and_replace(
             details={"replacements_made": replacement_count},
         ).model_dump()
 
+    suggestion = (
+        "Verify the exact search text with find_text_in_document."
+        if get_active_tool_mode() == "full"
+        else "Verify the exact search text with word_document (action='find_text')."
+    )
     raise ValidationError(
         f"No occurrences of '{find_text}' found in {filename}",
-        suggestion="Verify the exact search text with find_text_in_document.",
+        suggestion=suggestion,
     )
 
 

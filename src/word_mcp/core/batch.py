@@ -29,6 +29,7 @@ from word_mcp.core.presets import (
     resolve_profile,
 )
 from word_mcp.core.tables import validate_table_dimensions
+from word_mcp.exception import ValidationError
 from word_mcp.validation.document_validators import PathAccess, validate_path
 
 
@@ -36,8 +37,128 @@ MAX_BATCH_ELEMENTS = 5_000
 MAX_LIST_DEPTH = 10
 
 
+def _element_validation_error(
+    message: str,
+    *,
+    index: int | None = None,
+    element_type: str | None = None,
+    field: str | None = None,
+) -> ValidationError:
+    """Build a ValidationError carrying element index, type, and field diagnostics."""
+    parts = [f"Element at index {index}" if index is not None else "Element"]
+    if element_type is not None:
+        parts.append(f"(type={element_type!r})")
+    if field is not None:
+        parts.append(f"field '{field}'")
+    details: dict[str, Any] = {}
+    if index is not None:
+        details["element_index"] = index
+    if element_type is not None:
+        details["element_type"] = element_type
+    if field is not None:
+        details["field"] = field
+    return ValidationError(f"{' '.join(parts)}: {message}", details=details or None)
+
+
+def _require_str_field(
+    elem: dict[str, Any],
+    field: str,
+    default: str = "",
+    *,
+    index: int | None,
+    element_type: str,
+) -> str:
+    value = elem.get(field, default)
+    if not isinstance(value, str):
+        raise _element_validation_error(
+            f"must be a string, got {type(value).__name__}.",
+            index=index,
+            element_type=element_type,
+            field=field,
+        )
+    return value
+
+
+def _require_int_field(
+    elem: dict[str, Any],
+    field: str,
+    default: int,
+    *,
+    index: int | None,
+    element_type: str,
+) -> int:
+    value = elem.get(field, default)
+    if isinstance(value, bool):
+        raise _element_validation_error(
+            "must be an integer, got bool.",
+            index=index,
+            element_type=element_type,
+            field=field,
+        )
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise _element_validation_error(
+            f"must be an integer, got {value!r} ({type(value).__name__}).",
+            index=index,
+            element_type=element_type,
+            field=field,
+        ) from exc
+
+
+def _require_float_field(
+    elem: dict[str, Any],
+    field: str,
+    default: float | None = None,
+    *,
+    index: int | None,
+    element_type: str,
+) -> float:
+    value = elem.get(field, default)
+    if value is None or isinstance(value, bool):
+        raise _element_validation_error(
+            f"must be a number, got {type(value).__name__}.",
+            index=index,
+            element_type=element_type,
+            field=field,
+        )
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise _element_validation_error(
+            f"must be a number, got {value!r} ({type(value).__name__}).",
+            index=index,
+            element_type=element_type,
+            field=field,
+        ) from exc
+
+
+def _resolve_alignment_field(
+    elem: dict[str, Any],
+    *,
+    index: int | None,
+    element_type: str,
+) -> Any:
+    align = elem.get("alignment")
+    if align is None:
+        return None
+    if not isinstance(align, str):
+        raise _element_validation_error(
+            f"must be a string, got {type(align).__name__}.",
+            index=index,
+            element_type=element_type,
+            field="alignment",
+        )
+    return ALIGNMENT_MAP.get(align.lower())
+
+
 def validate_batch_elements(elements: list[dict[str, Any]] | None) -> None:
     """Enforce bounded batch element count."""
+    if elements is not None and not isinstance(elements, list):
+        raise ValidationError(
+            f"Parameter 'elements' must be a list of element dictionaries, got {type(elements).__name__}.",
+            details={"field": "elements"},
+        )
     if elements is not None and len(elements) > MAX_BATCH_ELEMENTS:
         raise ValueError(
             f"Batch elements count ({len(elements)}) exceeds maximum limit ({MAX_BATCH_ELEMENTS})."
@@ -51,10 +172,29 @@ def render_elements_batch(
     validate_batch_elements(elements)
     counts: dict[str, int] = {}
     if elements:
-        for elem in elements:
-            if isinstance(elem, dict):
-                t = render_element(doc, elem)
-                counts[t] = counts.get(t, 0) + 1
+        for idx, elem in enumerate(elements):
+            if not isinstance(elem, dict):
+                raise _element_validation_error(
+                    f"must be a dictionary, got {type(elem).__name__}.",
+                    index=idx,
+                )
+            try:
+                t = render_element(doc, elem, index=idx)
+            except ValidationError:
+                raise
+            except (TypeError, ValueError, AttributeError) as exc:
+                raw_type = elem.get("type", "paragraph")
+                type_label = (
+                    raw_type.strip().lower()
+                    if isinstance(raw_type, str)
+                    else type(raw_type).__name__
+                )
+                raise _element_validation_error(
+                    str(exc).strip() or type(exc).__name__,
+                    index=idx,
+                    element_type=type_label,
+                ) from exc
+            counts[t] = counts.get(t, 0) + 1
     total = sum(counts.values())
     summary = ", ".join(f"{v} {k}s" for k, v in counts.items())
     return counts, total, summary
@@ -354,36 +494,63 @@ def _format_apa_reference(entry: str | dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
+def render_element(
+    doc: DocumentType, elem: dict[str, Any], *, index: int | None = None
+) -> str:
     """Render a single content element dictionary into the docx Document.
 
     Returns:
         Type of rendered element.
     """
-    elem_type = elem.get("type", "paragraph").lower()
+    if not isinstance(elem, dict):
+        raise _element_validation_error(
+            f"must be a dictionary, got {type(elem).__name__}.",
+            index=index,
+        )
+
+    raw_type = elem.get("type", "paragraph")
+    if not isinstance(raw_type, str) or not raw_type.strip():
+        raise _element_validation_error(
+            f"must be a non-empty string, got {raw_type!r} ({type(raw_type).__name__}).",
+            index=index,
+            field="type",
+        )
+    elem_type = raw_type.strip().lower()
 
     if elem_type == "heading":
-        level = int(elem.get("level", 1))
-        text = elem.get("text", "")
+        level = _require_int_field(
+            elem, "level", 1, index=index, element_type=elem_type
+        )
+        text = _require_str_field(elem, "text", "", index=index, element_type=elem_type)
         p = doc.add_heading(text, level=min(max(level, 1), 9))
-        align = elem.get("alignment")
-        if align in ALIGNMENT_MAP:
-            p.alignment = ALIGNMENT_MAP[align]
+        resolved_align = _resolve_alignment_field(
+            elem, index=index, element_type=elem_type
+        )
+        if resolved_align is not None:
+            p.alignment = resolved_align
         return "heading"
 
     elif elem_type == "paragraph":
-        text = elem.get("text", "")
+        text = _require_str_field(elem, "text", "", index=index, element_type=elem_type)
         p = doc.add_paragraph()
         add_inline_formatted_text(p, text)
 
-        align = elem.get("alignment")
-        if align in ALIGNMENT_MAP:
-            p.alignment = ALIGNMENT_MAP[align]
+        resolved_align = _resolve_alignment_field(
+            elem, index=index, element_type=elem_type
+        )
+        if resolved_align is not None:
+            p.alignment = resolved_align
 
-        if "space_after" in elem:
-            p.paragraph_format.space_after = Pt(float(elem["space_after"]))
-        if "line_spacing" in elem:
-            p.paragraph_format.line_spacing = float(elem["line_spacing"])
+        if "space_after" in elem and elem["space_after"] is not None:
+            space_after = _require_float_field(
+                elem, "space_after", index=index, element_type=elem_type
+            )
+            p.paragraph_format.space_after = Pt(space_after)
+        if "line_spacing" in elem and elem["line_spacing"] is not None:
+            line_spacing = _require_float_field(
+                elem, "line_spacing", index=index, element_type=elem_type
+            )
+            p.paragraph_format.line_spacing = line_spacing
         if elem.get("bold"):
             for run in p.runs:
                 run.bold = True
@@ -393,15 +560,47 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         return "paragraph"
 
     elif elem_type == "table":
-        headers = elem.get("headers", [])
-        rows_data = elem.get("rows", [])
+        raw_headers = elem.get("headers")
+        if raw_headers is not None and not isinstance(raw_headers, list):
+            raise _element_validation_error(
+                f"must be a list, got {type(raw_headers).__name__}.",
+                index=index,
+                element_type=elem_type,
+                field="headers",
+            )
+        raw_rows = elem.get("rows")
+        if raw_rows is not None and not isinstance(raw_rows, list):
+            raise _element_validation_error(
+                f"must be a list of rows, got {type(raw_rows).__name__}.",
+                index=index,
+                element_type=elem_type,
+                field="rows",
+            )
+        headers = raw_headers or []
+        rows_data = raw_rows or []
+        for row_idx, r_data in enumerate(rows_data):
+            if not isinstance(r_data, (list, tuple)):
+                raise _element_validation_error(
+                    f"row {row_idx} must be a list, got {type(r_data).__name__}.",
+                    index=index,
+                    element_type=elem_type,
+                    field="rows",
+                )
         style = elem.get("style", "Table Grid")
 
         total_rows = len(rows_data) + (1 if headers else 0)
         total_cols = (
             len(headers) if headers else (len(rows_data[0]) if rows_data else 1)
         )
-        validate_table_dimensions(total_rows, total_cols)
+        try:
+            validate_table_dimensions(total_rows, total_cols)
+        except ValueError as exc:
+            raise _element_validation_error(
+                str(exc),
+                index=index,
+                element_type=elem_type,
+                field="rows",
+            ) from exc
 
         table = doc.add_table(rows=total_rows, cols=total_cols)
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -433,11 +632,43 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         return "table"
 
     elif elem_type in ("bullet_list", "bullet", "list"):
-        _render_list_items(doc, elem.get("items", []), "List Bullet")
+        items = elem.get("items", [])
+        if not isinstance(items, (list, str)):
+            raise _element_validation_error(
+                f"must be a list or string, got {type(items).__name__}.",
+                index=index,
+                element_type=elem_type,
+                field="items",
+            )
+        try:
+            _render_list_items(doc, items, "List Bullet")
+        except (TypeError, ValueError) as exc:
+            raise _element_validation_error(
+                str(exc),
+                index=index,
+                element_type=elem_type,
+                field="items",
+            ) from exc
         return "bullet_list"
 
     elif elem_type in ("numbered_list", "number_list"):
-        _render_list_items(doc, elem.get("items", []), "List Number")
+        items = elem.get("items", [])
+        if not isinstance(items, (list, str)):
+            raise _element_validation_error(
+                f"must be a list or string, got {type(items).__name__}.",
+                index=index,
+                element_type=elem_type,
+                field="items",
+            )
+        try:
+            _render_list_items(doc, items, "List Number")
+        except (TypeError, ValueError) as exc:
+            raise _element_validation_error(
+                str(exc),
+                index=index,
+                element_type=elem_type,
+                field="items",
+            ) from exc
         return "numbered_list"
 
     elif elem_type == "page_break":
@@ -452,8 +683,11 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
             variant_key = str(raw_variant).strip().lower()
             if variant_key not in CALLOUT_VARIANTS:
                 valid = ", ".join(sorted(CALLOUT_VARIANTS))
-                raise ValueError(
-                    f"Unsupported callout variant '{raw_variant}'. Valid variants: {valid}."
+                raise _element_validation_error(
+                    f"Unsupported callout variant '{raw_variant}'. Valid variants: {valid}.",
+                    index=index,
+                    element_type=elem_type,
+                    field="variant",
                 )
             _render_callout_box(
                 doc,
@@ -482,17 +716,26 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
             raw_path, PathAccess.SANDBOX_FILE_READ, param_name="image.path"
         )
 
-        width = elem.get("width")
-        if width is not None and float(width) <= 0:
-            raise ValueError(f"Image width must be positive, got {width}")
+        width_val: float | None = None
+        if elem.get("width") is not None:
+            width_val = _require_float_field(
+                elem, "width", index=index, element_type=elem_type
+            )
+            if width_val <= 0:
+                raise _element_validation_error(
+                    f"Image width must be positive, got {elem.get('width')}.",
+                    index=index,
+                    element_type=elem_type,
+                    field="width",
+                )
 
         p = doc.add_paragraph()
         align_str = str(elem.get("alignment", "center")).lower()
         if align_str in ALIGNMENT_MAP:
             p.alignment = ALIGNMENT_MAP[align_str]
         run = p.add_run()
-        if width is not None:
-            run.add_picture(str(resolved_img), width=Inches(float(width)))
+        if width_val is not None:
+            run.add_picture(str(resolved_img), width=Inches(width_val))
         else:
             run.add_picture(str(resolved_img))
 
@@ -507,22 +750,45 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         return "image"
 
     elif elem_type == "toc":
+        max_level = _require_int_field(
+            elem, "max_level", 3, index=index, element_type=elem_type
+        )
         core_add_table_of_contents(
             doc,
             title=str(elem.get("title", "Table of Contents")),
-            max_level=int(elem.get("max_level", 3)),
+            max_level=max_level,
             page_break=bool(elem.get("page_break", True)),
         )
         return "toc"
 
     elif elem_type in ("references", "bibliography"):
         if elem.get("include_heading", True):
+            ref_level = _require_int_field(
+                elem, "level", 1, index=index, element_type=elem_type
+            )
             doc.add_heading(
                 str(elem.get("title", "References")),
-                level=min(max(int(elem.get("level", 1)), 1), 9),
+                level=min(max(ref_level, 1), 9),
             )
-        hanging_cm = float(elem.get("hanging_indent_cm", 1.27))
-        for entry in elem.get("items", []):
+        hanging_cm = _require_float_field(
+            elem, "hanging_indent_cm", 1.27, index=index, element_type=elem_type
+        )
+        ref_items = elem.get("items", [])
+        if not isinstance(ref_items, list):
+            raise _element_validation_error(
+                f"must be a list, got {type(ref_items).__name__}.",
+                index=index,
+                element_type=elem_type,
+                field="items",
+            )
+        for entry in ref_items:
+            if not isinstance(entry, (str, dict)):
+                raise _element_validation_error(
+                    f"each reference must be a string or dict, got {type(entry).__name__}.",
+                    index=index,
+                    element_type=elem_type,
+                    field="items",
+                )
             p = doc.add_paragraph()
             p.paragraph_format.left_indent = Cm(hanging_cm)
             p.paragraph_format.first_line_indent = Cm(-hanging_cm)
@@ -547,8 +813,11 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         return "title_block"
 
     valid = ", ".join(SUPPORTED_ELEMENT_TYPES)
-    raise ValueError(
-        f"Unknown element type '{elem_type}'. Supported element types: {valid}."
+    raise _element_validation_error(
+        f"Unknown element type '{elem_type}'. Supported element types: {valid}.",
+        index=index,
+        element_type=elem_type,
+        field="type",
     )
 
 
