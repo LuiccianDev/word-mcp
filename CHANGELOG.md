@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgraded locked dependencies (`fastmcp 4.2.6`, `mcp 2.3.0`, `cryptography 50.0.2`, `lxml 6.1.3`, `msoffcrypto-tool 6.1.0`, `starlette 1.10.0`, `pillow 13.0.0`) to resolve all 179 `pip-audit` advisories.
 
 ### Fixed
+- Enforced strict fail-fast validation before mutating documents across `format_table`, `format_text`, `create_custom_style`, `add_paragraph`, `batch_edit_document`, `add_table_of_contents`, `customize_footnote_style`, `build_document`, and `batch_add_content` (rejecting invalid border styles, hex/named colors, missing paragraph/base/table styles, unknown margin keys, invalid alignments, out-of-range heading/TOC levels, and unsupported footnote numbering formats).
+- Fixed `create_style` to look up existing styles via `style_name in doc.styles` and `doc.styles[style_name]` instead of `doc.styles.get_by_id`, persisting newly created and updated custom styles in `word/styles.xml`.
+- Raised `DocumentProcessingError` in `core_verify_document_protection` when `.protection` sidecar files contain corrupted JSON or invalid structure so `verify_document` returns a canonical `OperationError` instead of `status: "success"`.
 - Replaced `print()` warnings in `core/styles.py` with `logger.warning` so `stdio` JSON-RPC framing is never corrupted, and normalized hex color / `Pt()` size handling in `create_style`.
 - Enforced resource caps on table dimensions, batch elements, list nesting depth, and footnote `start_number`, and wired `font_name`/`font_size` in `customize_footnote_style`.
 - Preserved sibling run styling in `core_format_text`, supported cross-run and header/footer replacement with accurate counts in `core_find_and_replace_text`, and preserved multi-run formatting and interleaved table order in `core_merge_documents`.

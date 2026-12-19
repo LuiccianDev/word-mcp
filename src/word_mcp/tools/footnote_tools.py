@@ -17,7 +17,7 @@ from word_mcp.core import (
     get_format_symbols,
 )
 from word_mcp.core.document_context import document_context
-from word_mcp.core.footnotes import validate_start_number
+from word_mcp.core.footnotes import validate_numbering_format, validate_start_number
 from word_mcp.models.response_models import (
     EndnoteResult,
     FootnoteResult,
@@ -86,6 +86,7 @@ async def customize_footnote_style(
     font_size: int | None = None,
 ) -> dict[str, Any]:
     """Customize footnote numbering and formatting in a Word document."""
+    validate_numbering_format(numbering_format)
     validate_start_number(start_number)
 
     with document_context(filename, mode="write") as doc:

@@ -32,6 +32,7 @@ PBKDF2_ITERATIONS = 100_000
 MIN_PBKDF2_ITERATIONS = 100_000
 MAX_PBKDF2_ITERATIONS = 2_000_000
 MAX_METADATA_BYTES = 64 * 1024
+VALID_PROTECTION_TYPES = frozenset({"password", "restricted", "signature"})
 
 
 def hash_password(password: str, salt: str | None = None) -> str:
@@ -120,10 +121,35 @@ def _read_protection_metadata(metadata_path: Path) -> dict[str, Any]:
         raise DocumentProcessingError(
             f"Protection metadata '{metadata_path}' exceeds maximum allowed size."
         )
-    with open(metadata_path, encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(metadata_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except json.JSONDecodeError as exc:
+        raise DocumentProcessingError(
+            f"Corrupted protection metadata '{metadata_path}': invalid JSON ({exc})."
+        ) from exc
     if not isinstance(data, dict):
         raise DocumentProcessingError("Protection metadata must be a JSON object.")
+    protection_type = data.get("type")
+    if (
+        not isinstance(protection_type, str)
+        or protection_type not in VALID_PROTECTION_TYPES
+    ):
+        raise DocumentProcessingError(
+            f"Invalid protection metadata '{metadata_path}': missing or unsupported 'type' field."
+        )
+    if "password_hash" in data and not isinstance(data["password_hash"], str):
+        raise DocumentProcessingError(
+            f"Invalid protection metadata '{metadata_path}': 'password_hash' must be a string."
+        )
+    if (
+        protection_type == "signature"
+        and "signature" in data
+        and not isinstance(data["signature"], dict)
+    ):
+        raise DocumentProcessingError(
+            f"Invalid protection metadata '{metadata_path}': 'signature' must be a JSON object."
+        )
     return data
 
 
@@ -343,10 +369,16 @@ def core_verify_document_protection(
 
         return True, f"Document is protected with {protection_type} protection"
 
-    except SecurityError:
+    except (SecurityError, DocumentProcessingError):
         raise
-    except (OSError, json.JSONDecodeError, DocumentProcessingError) as e:
-        return False, f"Error verifying protection: {str(e)}"
+    except json.JSONDecodeError as e:
+        raise DocumentProcessingError(
+            f"Corrupted protection metadata '{metadata_path}': invalid JSON ({e})."
+        ) from e
+    except OSError as e:
+        raise FileOperationError(
+            f"Cannot read protection metadata '{metadata_path}': {e}"
+        ) from e
 
 
 def core_is_section_editable(doc_path: str, section_name: str) -> bool:
