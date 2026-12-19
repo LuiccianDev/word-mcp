@@ -15,6 +15,39 @@ from typing import Any
 
 from docx import Document
 from docx.document import Document as DocumentType
+from docx.enum.style import WD_STYLE_TYPE
+from docx.text.paragraph import Paragraph
+
+
+def build_paragraph_style_map(doc: DocumentType) -> tuple[dict[str, str], str]:
+    """Build a styleId-to-name map and default paragraph style name for a document."""
+    style_map: dict[str, str] = {}
+    default_style_name = "Normal"
+    styles = doc.styles
+    if styles is not None:
+        for style in styles:
+            if style.type != WD_STYLE_TYPE.PARAGRAPH:
+                continue
+            style_id = style.style_id
+            style_name = style.name
+            if style_id and style_name:
+                style_map[style_id] = style_name
+        default_style = styles.default(WD_STYLE_TYPE.PARAGRAPH)
+        if default_style is not None and default_style.name:
+            default_style_name = default_style.name
+    return style_map, default_style_name
+
+
+def resolve_paragraph_style_name(
+    paragraph: Paragraph,
+    style_map: dict[str, str],
+    default_style_name: str = "Normal",
+) -> str:
+    """Resolve a paragraph's visible style name in O(1) using a prebuilt style map."""
+    style_id = paragraph._p.style
+    if style_id is None:
+        return default_style_name
+    return style_map.get(style_id, default_style_name)
 
 
 def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
@@ -22,15 +55,17 @@ def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
     text_parts: list[str] = []
 
     for paragraph in doc.paragraphs:
-        if paragraph.text.strip():
-            text_parts.append(paragraph.text)
+        text = paragraph.text
+        if text.strip():
+            text_parts.append(text)
 
     for table in doc.tables:
         for row in table.rows:
             for cell in row.cells:
                 for paragraph in cell.paragraphs:
-                    if paragraph.text.strip():
-                        text_parts.append(paragraph.text)
+                    text = paragraph.text
+                    if text.strip():
+                        text_parts.append(text)
 
     return {"status": "success", "text": "\n".join(text_parts)}
 
@@ -38,19 +73,21 @@ def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
 def core_get_document_structure(doc: DocumentType) -> dict[str, Any]:
     """Extract paragraph and table structure previews from an open Document."""
     structure: dict[str, list[dict[str, Any]]] = {"paragraphs": [], "tables": []}
+    style_map, default_style_name = build_paragraph_style_map(doc)
 
     for para_idx, paragraph in enumerate(doc.paragraphs):
-        if not paragraph.text.strip():
+        text = paragraph.text
+        if not text.strip():
             continue
 
-        preview_text = paragraph.text[:100] + (
-            "..." if len(paragraph.text) > 100 else ""
-        )
+        preview_text = text[:100] + ("..." if len(text) > 100 else "")
         structure["paragraphs"].append(
             {
                 "index": para_idx,
                 "text": preview_text,
-                "style": paragraph.style.name if paragraph.style else "Normal",
+                "style": resolve_paragraph_style_name(
+                    paragraph, style_map, default_style_name
+                ),
             }
         )
 
