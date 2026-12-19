@@ -23,10 +23,11 @@ def core_add_footnote(doc: Document, paragraph_index: int, text: str) -> dict[st
     Returns:
         dict: Details of the added footnote.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
+    paragraphs = doc.paragraphs
+    if paragraph_index < 0 or paragraph_index >= len(paragraphs):
         raise IndexError(f"Paragraph index {paragraph_index} out of range.")
 
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = paragraphs[paragraph_index]
 
     # Superscript reference
     run = paragraph.add_run()
@@ -34,11 +35,7 @@ def core_add_footnote(doc: Document, paragraph_index: int, text: str) -> dict[st
     run.font.superscript = True
 
     # Add footnote section at the end if it doesn't exist
-    found = False
-    for p in doc.paragraphs:
-        if p.text.startswith("Footnotes:"):
-            found = True
-            break
+    found = any(p.text.startswith("Footnotes:") for p in reversed(paragraphs))
     if not found:
         doc.add_paragraph("\n")
         doc.add_paragraph().add_run("Footnotes:").bold = True
@@ -63,21 +60,18 @@ def core_add_endnote(doc: Document, paragraph_index: int, text: str) -> dict[str
     Returns:
         dict: Details of the added endnote.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
+    paragraphs = doc.paragraphs
+    if paragraph_index < 0 or paragraph_index >= len(paragraphs):
         raise IndexError(f"Paragraph index {paragraph_index} out of range.")
 
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = paragraphs[paragraph_index]
 
     run = paragraph.add_run()
     run.text = "*"
     run.font.superscript = True
 
     # Endnotes section
-    found = False
-    for para in doc.paragraphs:
-        if para.text == "Endnotes:":
-            found = True
-            break
+    found = any(para.text == "Endnotes:" for para in reversed(paragraphs))
 
     if not found:
         doc.add_page_break()
@@ -241,11 +235,14 @@ def core_customize_footnote_formatting(
     """
     validate_start_number(start_number)
 
+    paragraphs = doc.paragraphs
+    total_paragraphs = len(paragraphs)
+
     # Update footnote references with new format
     for i, (para_idx, run_idx, _) in enumerate(footnote_refs):
         try:
             symbol = _resolve_footnote_symbol(i, start_number, format_symbols)
-            paragraph = doc.paragraphs[para_idx]
+            paragraph = paragraphs[para_idx]
             ref_run = paragraph.runs[run_idx]
             ref_run.text = symbol
             if font_name:
@@ -254,40 +251,37 @@ def core_customize_footnote_formatting(
             # Skip if we can't locate the reference
             pass
 
-    # Find footnote section and update
-    for para_idx, para in enumerate(doc.paragraphs):
+    # Find footnote section from the end and update
+    for para_idx in range(total_paragraphs - 1, -1, -1):
+        para = paragraphs[para_idx]
         if para.text.startswith("Footnotes:") or para.text == "Footnotes":
             # Update footnotes with new symbols
             for i in range(len(footnote_refs)):
-                try:
-                    footnote_para_idx = para_idx + i + 1
-                    if footnote_para_idx < len(doc.paragraphs):
-                        para = doc.paragraphs[footnote_para_idx]
+                footnote_para_idx = para_idx + i + 1
+                if footnote_para_idx >= total_paragraphs:
+                    break
+                footnote_para = paragraphs[footnote_para_idx]
 
-                        # Extract and preserve footnote text
-                        footnote_text = para.text
-                        if " " in footnote_text and len(footnote_text) > 2:
-                            # Remove the old footnote number/symbol
-                            footnote_text = footnote_text.split(" ", 1)[1]
+                # Extract and preserve footnote text
+                footnote_text = footnote_para.text
+                if " " in footnote_text and len(footnote_text) > 2:
+                    # Remove the old footnote number/symbol
+                    footnote_text = footnote_text.split(" ", 1)[1]
 
-                        symbol = _resolve_footnote_symbol(
-                            i, start_number, format_symbols
-                        )
+                symbol = _resolve_footnote_symbol(i, start_number, format_symbols)
 
-                        # Apply new formatting
-                        para.text = f"{symbol} {footnote_text}"
+                # Apply new formatting
+                footnote_para.text = f"{symbol} {footnote_text}"
 
-                        # Apply style
-                        if style:
-                            para.style = style
-                        if font_name or font_size is not None:
-                            for run in para.runs:
-                                if font_name:
-                                    run.font.name = font_name
-                                if font_size is not None:
-                                    run.font.size = Pt(font_size)
-                except IndexError:
-                    pass
+                # Apply style
+                if style:
+                    footnote_para.style = style
+                if font_name or font_size is not None:
+                    for run in footnote_para.runs:
+                        if font_name:
+                            run.font.name = font_name
+                        if font_size is not None:
+                            run.font.size = Pt(font_size)
 
             break
 

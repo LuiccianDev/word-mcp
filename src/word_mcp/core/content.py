@@ -29,7 +29,7 @@ def core_add_heading(doc: DocumentType, text: str, level: int = 1) -> dict[str, 
         dict: Details of the added heading.
     """
     try:
-        ensure_heading_style(doc)
+        ensure_heading_style(doc, level=level, overwrite_existing=False)
         doc.add_heading(text, level=level)
         return {"heading_text": text, "heading_level": level}
     except (KeyError, AttributeError):
@@ -106,13 +106,14 @@ def core_add_page_break(doc: DocumentType) -> None:
 
 def core_delete_paragraph(doc: DocumentType, paragraph_index: int) -> None:
     """Delete a paragraph from a document."""
-    total_paragraphs = len(doc.paragraphs)
+    paragraphs = doc.paragraphs
+    total_paragraphs = len(paragraphs)
     if paragraph_index < 0 or paragraph_index >= total_paragraphs:
         raise IndexError(
             f"Paragraph index {paragraph_index} is out of range (0-{total_paragraphs - 1})"
         )
 
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = paragraphs[paragraph_index]
     paragraph_element = paragraph._p
     paragraph_element.getparent().remove(paragraph_element)
 
@@ -297,6 +298,7 @@ def core_batch_edit(
                 f"Operation 'replace_text' at index {idx} requires non-empty old_text"
             )
 
+    paragraphs = doc.paragraphs
     details: list[dict[str, Any]] = []
     for entry in operations:
         op_name = entry["op"]
@@ -307,24 +309,32 @@ def core_batch_edit(
             details.append({"op": op_name, "replacements": count})
         elif op_name == "replace_paragraph":
             p_idx = entry["paragraph_index"]
-            if p_idx < 0 or p_idx >= len(doc.paragraphs):
-                raise IndexError(
-                    f"Paragraph index {p_idx} is out of range (0-{len(doc.paragraphs) - 1})"
-                )
-            doc.paragraphs[p_idx].text = str(entry["text"])
-            details.append({"op": op_name, "paragraph_index": p_idx})
-        elif op_name == "delete_paragraph":
-            p_idx = entry["paragraph_index"]
-            core_delete_paragraph(doc, p_idx)
-            details.append({"op": op_name, "paragraph_index": p_idx})
-        elif op_name == "insert_after_paragraph":
-            p_idx = entry["paragraph_index"]
-            total = len(doc.paragraphs)
+            total = len(paragraphs)
             if p_idx < 0 or p_idx >= total:
                 raise IndexError(
                     f"Paragraph index {p_idx} is out of range (0-{total - 1})"
                 )
-            target_para = doc.paragraphs[p_idx]
+            paragraphs[p_idx].text = str(entry["text"])
+            details.append({"op": op_name, "paragraph_index": p_idx})
+        elif op_name == "delete_paragraph":
+            p_idx = entry["paragraph_index"]
+            total = len(paragraphs)
+            if p_idx < 0 or p_idx >= total:
+                raise IndexError(
+                    f"Paragraph index {p_idx} is out of range (0-{total - 1})"
+                )
+            paragraph_element = paragraphs[p_idx]._p
+            paragraph_element.getparent().remove(paragraph_element)
+            del paragraphs[p_idx]
+            details.append({"op": op_name, "paragraph_index": p_idx})
+        elif op_name == "insert_after_paragraph":
+            p_idx = entry["paragraph_index"]
+            total = len(paragraphs)
+            if p_idx < 0 or p_idx >= total:
+                raise IndexError(
+                    f"Paragraph index {p_idx} is out of range (0-{total - 1})"
+                )
+            target_para = paragraphs[p_idx]
             new_p = OxmlElement("w:p")
             target_para._p.addnext(new_p)
             inserted = Paragraph(new_p, target_para._parent)
@@ -334,6 +344,7 @@ def core_batch_edit(
                     inserted.style = str(entry["style"])
                 except KeyError:
                     inserted.style = doc.styles["Normal"]
+            paragraphs.insert(p_idx + 1, inserted)
             details.append({"op": op_name, "paragraph_index": p_idx})
 
     return {"applied_count": len(details), "operations": details}

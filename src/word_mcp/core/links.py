@@ -6,6 +6,7 @@ and bookmarks to document paragraphs.
 """
 
 from urllib.parse import urlsplit
+from weakref import WeakKeyDictionary
 
 from docx.document import Document
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -15,6 +16,37 @@ from docx.text.run import Run
 
 
 ALLOWED_URL_SCHEMES: tuple[str, ...] = ("http", "https", "mailto")
+_BOOKMARK_NEXT_ID_CACHE: WeakKeyDictionary[Document, int] = WeakKeyDictionary()
+
+
+def _scan_next_bookmark_id(doc: Document) -> int:
+    """Compute the next available bookmark ID by scanning w:bookmarkStart elements."""
+    max_id = -1
+    for el in doc.element.iter(qn("w:bookmarkStart")):
+        raw_id = el.get(qn("w:id"), "")
+        if str(raw_id).isdigit():
+            val = int(raw_id)
+            if val > max_id:
+                max_id = val
+    return max_id + 1
+
+
+def _next_bookmark_id(doc: Document) -> str:
+    """Return the next bookmark ID for doc, caching per document instance."""
+    try:
+        next_id = _BOOKMARK_NEXT_ID_CACHE.get(doc)
+    except TypeError:
+        return str(_scan_next_bookmark_id(doc))
+
+    if next_id is None:
+        next_id = _scan_next_bookmark_id(doc)
+
+    try:
+        _BOOKMARK_NEXT_ID_CACHE[doc] = next_id + 1
+    except TypeError:
+        pass
+
+    return str(next_id)
 
 
 def validate_hyperlink_url(url: str) -> str:
@@ -45,20 +77,16 @@ def core_add_bookmark(doc: Document, paragraph_index: int, name: str) -> None:
         paragraph_index: Index of the paragraph.
         name: The name of the bookmark.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
+    paragraphs = doc.paragraphs
+    if paragraph_index < 0 or paragraph_index >= len(paragraphs):
         raise IndexError(f"Paragraph index {paragraph_index} out of range.")
 
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = paragraphs[paragraph_index]
 
     # Clean the name to be a valid xml id (no spaces)
     name = name.replace(" ", "_")
 
-    existing_ids = [
-        int(el.get(qn("w:id"), "0"))
-        for el in doc.element.xpath(".//w:bookmarkStart")
-        if str(el.get(qn("w:id"), "")).isdigit()
-    ]
-    next_id = str(max(existing_ids, default=-1) + 1)
+    next_id = _next_bookmark_id(doc)
 
     # Create the xml elements
     bookmark_start = OxmlElement("w:bookmarkStart")
@@ -89,10 +117,11 @@ def core_add_hyperlink(
         url: The external URL.
         bookmark: The internal bookmark name to link to.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
+    paragraphs = doc.paragraphs
+    if paragraph_index < 0 or paragraph_index >= len(paragraphs):
         raise IndexError(f"Paragraph index {paragraph_index} out of range.")
 
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = paragraphs[paragraph_index]
 
     if bool(url) == bool(bookmark):
         raise ValueError("Must provide exactly one of 'url' or 'bookmark'")

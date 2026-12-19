@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed Clark notation border replacement (`qn()`), duplicate `<w:shd>` removal, and unique bookmark `w:id` generation, updated `server.py` `instructions` for active `WORD_MCP_TOOLS` mode, and replaced `" | Pág. "` with `" | Page "`.
 
 ### Changed
+- Reused a single `doc.paragraphs` snapshot in `core_batch_edit`, `core_delete_paragraph`, `core_add_footnote`, `core_add_endnote`, `core_customize_footnote_formatting`, `core_add_bookmark`, and `core_add_hyperlink`, scanned footnote/endnote headers in reverse, cached per-document bookmark IDs with `WeakKeyDictionary`, and limited `ensure_heading_style` to the requested level without overwriting existing styles in `core_add_heading` and `apply_profile_typography`.
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
 

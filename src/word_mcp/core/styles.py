@@ -156,7 +156,10 @@ class ParagraphProperties:
 
 
 def ensure_heading_style(
-    doc: Document, settings: StyleSettings = DEFAULT_SETTINGS
+    doc: Document,
+    settings: StyleSettings = DEFAULT_SETTINGS,
+    level: int | None = None,
+    overwrite_existing: bool = True,
 ) -> None:
     """
     Ensure default heading styles exist in the document and match settings.
@@ -164,19 +167,30 @@ def ensure_heading_style(
     Args:
         doc: The document to ensure styles for.
         settings: Style settings to use for formatting.
+        level: Optional heading level (1-9) to ensure. When None, ensures levels 1-9.
+        overwrite_existing: Whether to overwrite font settings on existing styles.
     """
-    for level in range(1, 10):
-        style_name = f"Heading {level}"
+    if level is None:
+        levels: range | tuple[int, ...] = range(1, 10)
+    elif 1 <= level <= 9:
+        levels = (level,)
+    else:
+        return
+
+    for heading_level in levels:
+        style_name = f"Heading {heading_level}"
         try:
-            if style_name not in doc.styles:
-                style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
-            else:
+            if style_name in doc.styles:
+                if not overwrite_existing:
+                    continue
                 style = doc.styles[style_name]
+            else:
+                style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
 
             font = style.font
             font.name = settings.font_name
             font.bold = True
-            font.size = settings.get_heading_size(level)
+            font.size = settings.get_heading_size(heading_level)
         except Exception as e:
             logger.warning("Failed to ensure %s style: %s", style_name, e)
 

@@ -312,6 +312,55 @@ Texto después del salto de página.
         para_texts = [p.text for p in doc.paragraphs]
         self.assertIn("Plain quote stays a paragraph.", para_texts)
 
+    def test_core_batch_edit_combined_operations_index_consistency(self) -> None:
+        """Test that core_batch_edit keeps live paragraph indices consistent across mixed ops."""
+        from word_mcp.core.content import core_batch_edit
+
+        doc = Document()
+        doc.add_paragraph("Alpha token")
+        doc.add_paragraph("Beta token")
+        doc.add_paragraph("Gamma")
+
+        result = core_batch_edit(
+            doc,
+            [
+                {"op": "replace_text", "old_text": "token", "new_text": "updated"},
+                {
+                    "op": "insert_after_paragraph",
+                    "paragraph_index": 0,
+                    "text": "Inserted after 0",
+                    "style": "Heading 2",
+                },
+                {
+                    "op": "replace_paragraph",
+                    "paragraph_index": 1,
+                    "text": "Edited inserted paragraph",
+                },
+                {"op": "delete_paragraph", "paragraph_index": 2},
+                {
+                    "op": "insert_after_paragraph",
+                    "paragraph_index": 2,
+                    "text": "Tail paragraph",
+                },
+            ],
+        )
+
+        self.assertEqual(result["applied_count"], 5)
+        self.assertEqual(result["operations"][0]["replacements"], 2)
+        self.assertEqual(
+            [p.text for p in doc.paragraphs],
+            [
+                "Alpha updated",
+                "Edited inserted paragraph",
+                "Gamma",
+                "Tail paragraph",
+            ],
+        )
+        self.assertEqual(doc.paragraphs[1].style.name, "Heading 2")
+
+        with self.assertRaises(IndexError):
+            core_batch_edit(doc, [{"op": "delete_paragraph", "paragraph_index": 99}])
+
 
 if __name__ == "__main__":
     unittest.main()
