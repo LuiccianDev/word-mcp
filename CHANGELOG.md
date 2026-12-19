@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rejected Win32 device prefixes, unauthorized UNC network paths, and Windows reserved DOS device names in `resolve_sandboxed_path` before filesystem resolution.
 - Added OOXML ZIP container entry count, uncompressed size, and compression ratio bounds in `_fast_check_ooxml_zip` to prevent ZIP bomb memory exhaustion.
 - Enforced `WORD_MCP_DIRS` sandbox containment, symlink rejection, and 64 KiB size limits on `.protection` sidecar reads/deletes, and bounded PBKDF2 iterations (`100_000..2_000_000`).
+- Hardened `.protection` sidecar lifecycle and reads: removed stale sidecars on `core_unprotect_document`, switched `_read_protection_metadata` to single-descriptor `O_NOFOLLOW`/`os.fstat` bounded reads, and ordered `add_digital_signature` sidecar persistence inside `document_context` with rollback on `.docx` save failure.
 - Fixed empty-password (`""`) bypass in `core_verify_document_protection` and missing password checks in `remove_protection_info`, and rejected empty passwords in protection tools.
 - Connected `core_verify_signature` to `verify_document`, hashed paragraphs and table cells excluding the trailing signature block so tamper detection works end to end.
 - Enforced `http://`, `https://`, and `mailto:` allowlisting in `core_add_hyperlink` and `batch.py` inline links.

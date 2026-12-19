@@ -3,6 +3,7 @@ Document protection functionality for Word Document Server.
 """
 
 import datetime
+import errno
 import hashlib
 import hmac
 import io
@@ -10,6 +11,7 @@ import json
 import logging
 import os
 import secrets
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -111,17 +113,53 @@ def _resolve_metadata_path(doc_path: str) -> Path:
 
 def _read_protection_metadata(metadata_path: Path) -> dict[str, Any]:
     """Read and size-bound a .protection JSON sidecar safely."""
-    if metadata_path.is_symlink():
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not o_nofollow and metadata_path.is_symlink():
         raise SecurityError(
             f"Protection metadata path '{metadata_path}' must not be a symlink.",
             suggestion="Remove the symlinked .protection file and re-apply protection.",
         )
-    if metadata_path.stat().st_size > MAX_METADATA_BYTES:
+
+    flags = os.O_RDONLY | o_nofollow
+    try:
+        fd = os.open(metadata_path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise SecurityError(
+                f"Protection metadata path '{metadata_path}' must not be a symlink.",
+                suggestion="Remove the symlinked .protection file and re-apply protection.",
+            ) from exc
+        raise
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise DocumentProcessingError(
+                f"Protection metadata '{metadata_path}' must be a regular file."
+            )
+        if st.st_size > MAX_METADATA_BYTES:
+            raise DocumentProcessingError(
+                f"Protection metadata '{metadata_path}' exceeds maximum allowed size."
+            )
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            raw_bytes = f.read(MAX_METADATA_BYTES + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    if len(raw_bytes) > MAX_METADATA_BYTES:
         raise DocumentProcessingError(
             f"Protection metadata '{metadata_path}' exceeds maximum allowed size."
         )
-    with open(metadata_path, encoding="utf-8") as f:
-        data = json.load(f)
+
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise DocumentProcessingError(
+            f"Protection metadata '{metadata_path}' is not valid UTF-8."
+        ) from exc
+
     if not isinstance(data, dict):
         raise DocumentProcessingError("Protection metadata must be a JSON object.")
     return data
@@ -252,6 +290,8 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
     """Remove password protection from a Word document."""
     import msoffcrypto
 
+    metadata_path = _resolve_metadata_path(filename)
+
     try:
         with open(filename, "rb") as f:
             office_file = msoffcrypto.OfficeFile(f)
@@ -266,19 +306,31 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
 
         with atomic_write_target(filename) as tmp_path:
             tmp_path.write_bytes(decrypted_io.getvalue())
-
-        return {"status": "success", "message": "Document decrypted successfully."}
     except msoffcrypto.exceptions.InvalidKeyError as exc:
         raise ValidationError(
             "Incorrect password.",
             suggestion="Verify the document password and try again.",
         ) from exc
-    except (DocumentProcessingError, FileOperationError, ValidationError):
+    except (
+        SecurityError,
+        DocumentProcessingError,
+        FileOperationError,
+        ValidationError,
+    ):
         raise
     except OSError as e:
         raise FileOperationError(f"Failed to decrypt document: {e}") from e
     except Exception as e:
         raise DocumentProcessingError(f"Failed to decrypt document: {e}") from e
+
+    try:
+        metadata_path.unlink(missing_ok=True)
+    except OSError as e:
+        raise FileOperationError(
+            f"Failed to remove stale protection metadata: {e}"
+        ) from e
+
+    return {"status": "success", "message": "Document decrypted successfully."}
 
 
 def core_verify_document_protection(
@@ -503,7 +555,7 @@ def remove_protection_info(
             ) as exc:
                 return False, f"Failed to decrypt document: {exc}"
 
-        os.remove(metadata_path)
+        metadata_path.unlink(missing_ok=True)
         return True, "Protection removed successfully"
     except Exception as exc:
         return False, f"Error removing protection: {exc}"

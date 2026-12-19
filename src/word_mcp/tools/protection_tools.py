@@ -6,6 +6,7 @@ password protection, restricted editing, and digital signatures.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 from typing import Any
 
@@ -17,9 +18,9 @@ from word_mcp.core import (
     core_verify_document_protection,
     hash_password,
 )
-from word_mcp.core.document_context import document_context
+from word_mcp.core.document_context import atomic_write_target, document_context
 from word_mcp.core.protection import _resolve_metadata_path
-from word_mcp.exception import ValidationError
+from word_mcp.exception import FileOperationError, ValidationError
 from word_mcp.models.response_models import ProtectionResult
 from word_mcp.validation.document_validators import (
     validate_docx_write,
@@ -100,26 +101,43 @@ async def add_digital_signature(
     filename: str, signer_name: str, reason: str | None = None
 ) -> dict[str, Any]:
     """Add a digital signature to a Word document."""
-    _resolve_metadata_path(filename)
-    with document_context(filename, mode="write") as doc:
-        signature_info = core_create_signature_info(doc, signer_name, reason)
+    metadata_path = _resolve_metadata_path(filename)
+    try:
+        previous_sidecar: bytes | None = metadata_path.read_bytes()
+    except FileNotFoundError:
+        previous_sidecar = None
 
-        doc.add_paragraph("")
-        sig_para = doc.add_paragraph()
-        sig_para.add_run(f"Digitally signed by: {signer_name}").bold = True
-        if reason:
-            sig_para.add_run(f"\nReason: {reason}")
-        sig_para.add_run(
-            f"\nDate: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-        )
-        sig_para.add_run(f"\nSignature ID: {signature_info['content_hash'][:8]}")
+    sidecar_written = False
+    try:
+        with document_context(filename, mode="write") as doc:
+            signature_info = core_create_signature_info(doc, signer_name, reason)
 
-    core_add_protection_info(
-        filename,
-        protection_type="signature",
-        password_hash="",
-        signature_info=signature_info,
-    )
+            doc.add_paragraph("")
+            sig_para = doc.add_paragraph()
+            sig_para.add_run(f"Digitally signed by: {signer_name}").bold = True
+            if reason:
+                sig_para.add_run(f"\nReason: {reason}")
+            sig_para.add_run(
+                f"\nDate: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            )
+            sig_para.add_run(f"\nSignature ID: {signature_info['content_hash'][:8]}")
+
+            core_add_protection_info(
+                filename,
+                protection_type="signature",
+                password_hash="",
+                signature_info=signature_info,
+            )
+            sidecar_written = True
+    except BaseException:
+        if sidecar_written:
+            with contextlib.suppress(OSError, FileOperationError):
+                if previous_sidecar is not None:
+                    with atomic_write_target(metadata_path) as meta_tmp:
+                        meta_tmp.write_bytes(previous_sidecar)
+                else:
+                    metadata_path.unlink(missing_ok=True)
+        raise
 
     return ProtectionResult(
         status="success",
