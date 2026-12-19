@@ -6,15 +6,16 @@ and a unified OperationError boundary decorator for all MCP tools.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import os
 import zipfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, Literal, ParamSpec, Protocol, TypeVar, cast, overload
 
 from fastmcp.exceptions import ToolError
 
@@ -29,6 +30,21 @@ from word_mcp.utils.security import resolve_sandboxed_path
 
 
 F = TypeVar("F", bound=Callable[..., Any])
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+class _AsyncBoundaryDecorator(Protocol):
+    """Typed decorator protocol that wraps sync or async tools into coroutines."""
+
+    @overload
+    def __call__(
+        self, func: Callable[P, Awaitable[R]]
+    ) -> Callable[P, Coroutine[Any, Any, R]]: ...
+
+    @overload
+    def __call__(self, func: Callable[P, R]) -> Callable[P, Coroutine[Any, Any, R]]: ...
+
 
 MAX_ZIP_ENTRIES = 5_000
 MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
@@ -355,15 +371,36 @@ def _resolve_rule_value(
     return primary_val
 
 
+@overload
 def tool_boundary(
     rules: dict[str, PathRule],
     *,
     operation: str | None = None,
     primary_path_param: str = "filename",
-) -> Callable[[F], F]:
+    offload_to_thread: Literal[True] = True,
+) -> _AsyncBoundaryDecorator: ...
+
+
+@overload
+def tool_boundary(
+    rules: dict[str, PathRule],
+    *,
+    operation: str | None = None,
+    primary_path_param: str = "filename",
+    offload_to_thread: Literal[False],
+) -> Callable[[F], F]: ...
+
+
+def tool_boundary(
+    rules: dict[str, PathRule],
+    *,
+    operation: str | None = None,
+    primary_path_param: str = "filename",
+    offload_to_thread: bool = True,
+) -> _AsyncBoundaryDecorator | Callable[[F], F]:
     """Unified preflight, sandbox, normalization, and OperationError boundary decorator."""
 
-    def decorator(func: F) -> F:
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         sig = inspect.signature(func)
         op_name = operation or func.__name__.replace("_", " ")
         is_coro = inspect.iscoroutinefunction(func)
@@ -450,14 +487,37 @@ def tool_boundary(
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 primary: str | None = None
                 try:
-                    call_args, call_kwargs, primary = _prepare_call(args, kwargs)
+                    if offload_to_thread:
+                        call_args, call_kwargs, primary = await asyncio.to_thread(
+                            _prepare_call, args, kwargs
+                        )
+                    else:
+                        call_args, call_kwargs, primary = _prepare_call(args, kwargs)
                     return await func(*call_args, **call_kwargs)
                 except ToolError:
                     raise
                 except Exception as exc:
                     return _on_error(exc, primary, args, kwargs)
 
-            return cast(F, async_wrapper)
+            return async_wrapper
+
+        if offload_to_thread:
+
+            @functools.wraps(func)
+            async def offloaded_wrapper(*args: Any, **kwargs: Any) -> Any:
+                def _run_sync() -> Any:
+                    primary: str | None = None
+                    try:
+                        call_args, call_kwargs, primary = _prepare_call(args, kwargs)
+                        return func(*call_args, **call_kwargs)
+                    except ToolError:
+                        raise
+                    except Exception as exc:
+                        return _on_error(exc, primary, args, kwargs)
+
+                return await asyncio.to_thread(_run_sync)
+
+            return offloaded_wrapper
 
         @functools.wraps(func)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -470,61 +530,206 @@ def tool_boundary(
             except Exception as exc:
                 return _on_error(exc, primary, args, kwargs)
 
-        return cast(F, sync_wrapper)
+        return sync_wrapper
 
-    return decorator
+    return cast(_AsyncBoundaryDecorator | Callable[[F], F], decorator)
+
+
+@overload
+def validate_docx_read(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[True] = True,
+) -> _AsyncBoundaryDecorator: ...
+
+
+@overload
+def validate_docx_read(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[False],
+) -> Callable[[F], F]: ...
 
 
 def validate_docx_read(
-    param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: bool = True,
+) -> _AsyncBoundaryDecorator | Callable[[F], F]:
     """Boundary preset for read-only .docx tools."""
+    if offload_to_thread:
+        return tool_boundary(
+            {param_name: PathRule(PathAccess.DOCX_READ)},
+            operation=operation,
+            primary_path_param=param_name,
+            offload_to_thread=True,
+        )
     return tool_boundary(
         {param_name: PathRule(PathAccess.DOCX_READ)},
         operation=operation,
         primary_path_param=param_name,
+        offload_to_thread=False,
     )
 
 
+@overload
 def validate_docx_write(
-    param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[True] = True,
+) -> _AsyncBoundaryDecorator: ...
+
+
+@overload
+def validate_docx_write(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[False],
+) -> Callable[[F], F]: ...
+
+
+def validate_docx_write(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: bool = True,
+) -> _AsyncBoundaryDecorator | Callable[[F], F]:
     """Boundary preset for read-write .docx tools."""
+    if offload_to_thread:
+        return tool_boundary(
+            {param_name: PathRule(PathAccess.DOCX_WRITE)},
+            operation=operation,
+            primary_path_param=param_name,
+            offload_to_thread=True,
+        )
     return tool_boundary(
         {param_name: PathRule(PathAccess.DOCX_WRITE)},
         operation=operation,
         primary_path_param=param_name,
+        offload_to_thread=False,
     )
 
 
+@overload
 def validate_docx_create(
-    param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[True] = True,
+) -> _AsyncBoundaryDecorator: ...
+
+
+@overload
+def validate_docx_create(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[False],
+) -> Callable[[F], F]: ...
+
+
+def validate_docx_create(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: bool = True,
+) -> _AsyncBoundaryDecorator | Callable[[F], F]:
     """Boundary preset for creating or overwriting a .docx file."""
+    if offload_to_thread:
+        return tool_boundary(
+            {param_name: PathRule(PathAccess.DOCX_CREATE, default_ext=".docx")},
+            operation=operation,
+            primary_path_param=param_name,
+            offload_to_thread=True,
+        )
     return tool_boundary(
         {param_name: PathRule(PathAccess.DOCX_CREATE, default_ext=".docx")},
         operation=operation,
         primary_path_param=param_name,
+        offload_to_thread=False,
     )
 
 
+@overload
 def validate_file_read(
-    param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[True] = True,
+) -> _AsyncBoundaryDecorator: ...
+
+
+@overload
+def validate_file_read(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[False],
+) -> Callable[[F], F]: ...
+
+
+def validate_file_read(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: bool = True,
+) -> _AsyncBoundaryDecorator | Callable[[F], F]:
     """Boundary preset for shallow read of potentially encrypted .docx files."""
+    if offload_to_thread:
+        return tool_boundary(
+            {param_name: PathRule(PathAccess.FILE_READ_SHALLOW)},
+            operation=operation,
+            primary_path_param=param_name,
+            offload_to_thread=True,
+        )
     return tool_boundary(
         {param_name: PathRule(PathAccess.FILE_READ_SHALLOW)},
         operation=operation,
         primary_path_param=param_name,
+        offload_to_thread=False,
     )
 
 
+@overload
 def validate_file_write(
-    param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[True] = True,
+) -> _AsyncBoundaryDecorator: ...
+
+
+@overload
+def validate_file_write(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: Literal[False],
+) -> Callable[[F], F]: ...
+
+
+def validate_file_write(
+    param_name: str,
+    *,
+    operation: str | None = None,
+    offload_to_thread: bool = True,
+) -> _AsyncBoundaryDecorator | Callable[[F], F]:
     """Boundary preset for shallow write of potentially encrypted .docx files."""
+    if offload_to_thread:
+        return tool_boundary(
+            {param_name: PathRule(PathAccess.FILE_WRITE_SHALLOW)},
+            operation=operation,
+            primary_path_param=param_name,
+            offload_to_thread=True,
+        )
     return tool_boundary(
         {param_name: PathRule(PathAccess.FILE_WRITE_SHALLOW)},
         operation=operation,
         primary_path_param=param_name,
+        offload_to_thread=False,
     )

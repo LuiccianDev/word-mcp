@@ -53,7 +53,7 @@ def _validate_heading_level(level: int) -> int:
 
 
 @validate_docx_write("filename")
-async def add_heading(filename: str, text: str, level: int = 1) -> dict[str, Any]:
+def add_heading(filename: str, text: str, level: int = 1) -> dict[str, Any]:
     """Add a heading to a Word document."""
     heading_level = _validate_heading_level(level)
     with document_context(filename, mode="write") as doc:
@@ -69,9 +69,7 @@ async def add_heading(filename: str, text: str, level: int = 1) -> dict[str, Any
 
 
 @validate_docx_write("filename")
-async def add_paragraph(
-    filename: str, text: str, style: str | None = None
-) -> dict[str, Any]:
+def add_paragraph(filename: str, text: str, style: str | None = None) -> dict[str, Any]:
     """Add a paragraph to a Word document."""
     with document_context(filename, mode="write") as doc:
         result = core_add_paragraph(doc, text, style=style)
@@ -92,7 +90,7 @@ async def add_paragraph(
     },
     operation="add picture",
 )
-async def add_picture(
+def add_picture(
     filename: str, image_path: str, width: float | None = None
 ) -> dict[str, Any]:
     """Add an image to a Word document."""
@@ -113,7 +111,7 @@ async def add_picture(
 
 
 @validate_docx_write("filename")
-async def add_table(
+def add_table(
     filename: str, rows: int, cols: int, data: list[list[Any]] | None = None
 ) -> dict[str, Any]:
     """Add a table to a Word document."""
@@ -131,7 +129,7 @@ async def add_table(
 
 
 @validate_docx_write("filename")
-async def add_table_of_contents(
+def add_table_of_contents(
     filename: str, title: str = "Table of Contents", max_level: int = 3
 ) -> dict[str, Any]:
     """Add a table of contents to a Word document."""
@@ -149,7 +147,7 @@ async def add_table_of_contents(
 
 
 @validate_docx_write("filename")
-async def add_page_break(filename: str) -> dict[str, Any]:
+def add_page_break(filename: str) -> dict[str, Any]:
     """Add a page break to the document."""
     with document_context(filename, mode="write") as doc:
         core_add_page_break(doc)
@@ -162,7 +160,7 @@ async def add_page_break(filename: str) -> dict[str, Any]:
 
 
 @validate_docx_write("filename")
-async def delete_paragraph(filename: str, paragraph_index: int) -> dict[str, Any]:
+def delete_paragraph(filename: str, paragraph_index: int) -> dict[str, Any]:
     """Delete a paragraph from a document."""
     with document_context(filename, mode="write") as doc:
         core_delete_paragraph(doc, paragraph_index)
@@ -175,7 +173,7 @@ async def delete_paragraph(filename: str, paragraph_index: int) -> dict[str, Any
 
 
 @validate_docx_write("filename")
-async def search_and_replace(
+def search_and_replace(
     filename: str, find_text: str, replace_text: str
 ) -> dict[str, Any]:
     """Search for text and replace all occurrences in a Word document."""
@@ -202,7 +200,7 @@ async def search_and_replace(
 
 
 @validate_docx_write("filename")
-async def add_hyperlink(
+def add_hyperlink(
     filename: str,
     paragraph_index: int,
     text: str,
@@ -222,9 +220,7 @@ async def add_hyperlink(
 
 
 @validate_docx_write("filename")
-async def add_bookmark(
-    filename: str, paragraph_index: int, name: str
-) -> dict[str, Any]:
+def add_bookmark(filename: str, paragraph_index: int, name: str) -> dict[str, Any]:
     """Add a bookmark to a specific paragraph to enable internal linking."""
     with document_context(filename, mode="write") as doc:
         core_add_bookmark(doc, paragraph_index, name)
@@ -237,7 +233,7 @@ async def add_bookmark(
 
 
 @validate_docx_write("filename")
-async def batch_edit_document(
+def batch_edit_document(
     filename: str, operations: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """Apply multiple content edits atomically in a single document pass."""
