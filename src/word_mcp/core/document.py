@@ -188,19 +188,33 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
     if system == "Windows":
         try:
             from docx2pdf import convert
-
-            convert(filename, output_filename)
-            return output_filename
         except ImportError as exc:
             raise ConfigurationError(
                 "docx2pdf is required for PDF conversion on Windows.",
                 suggestion="Install docx2pdf and ensure Microsoft Word is available.",
             ) from exc
+
+        pythoncom: Any = None
+        com_initialized = False
+        try:
+            try:
+                import pythoncom as _pythoncom
+
+                pythoncom = _pythoncom
+                pythoncom.CoInitialize()
+                com_initialized = True
+            except ImportError:
+                pass
+            convert(filename, output_filename)
+            return output_filename
         except Exception as exc:
             raise DocumentProcessingError(
                 f"PDF conversion failed: {exc}",
                 suggestion="Verify Microsoft Word is available and the document is not locked.",
             ) from exc
+        finally:
+            if com_initialized and pythoncom is not None:
+                pythoncom.CoUninitialize()
 
     if system in ["Linux", "Darwin"]:
         lo_commands = (
@@ -233,15 +247,37 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                     staged_pdf = os.path.join(staging_dir, pdf_base_name)
 
                     if not os.path.isfile(staged_pdf):
-                        raise subprocess.SubprocessError(
-                            "LibreOffice exited cleanly without producing a PDF output file."
+                        raise DocumentProcessingError(
+                            f"LibreOffice ('{cmd_name}') exited cleanly without producing a PDF output file.",
+                            suggestion=(
+                                "Verify the .docx document is valid, readable, and not corrupted, "
+                                "and that the output directory is writable."
+                            ),
                         )
 
                     os.replace(staged_pdf, output_filename)
                 return output_filename
-            except (subprocess.SubprocessError, FileNotFoundError) as exc:
+            except FileNotFoundError as exc:
                 last_error = exc
                 continue
+            except subprocess.TimeoutExpired as exc:
+                raise DocumentProcessingError(
+                    f"PDF conversion with '{cmd_name}' timed out after {exc.timeout:g} seconds.",
+                    suggestion=(
+                        "Reduce document complexity or embedded media size, verify LibreOffice "
+                        "is not hung, and retry the conversion."
+                    ),
+                ) from exc
+            except subprocess.CalledProcessError as exc:
+                stderr = (exc.stderr or "").strip()
+                detail = f": {stderr}" if stderr else f" (exit code {exc.returncode})"
+                raise DocumentProcessingError(
+                    f"PDF conversion with '{cmd_name}' failed{detail}.",
+                    suggestion=(
+                        "Verify the .docx document is valid, not password-protected or corrupted, "
+                        "and that LibreOffice can render it headlessly."
+                    ),
+                ) from exc
 
         try:
             from docx2pdf import convert

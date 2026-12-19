@@ -31,7 +31,7 @@ from word_mcp.validation.document_validators import (
     },
     operation="build document",
 )
-async def build_document(
+def build_document(
     filename: str | None = None,
     file_path: str | None = None,
     title: str | None = None,
@@ -90,7 +90,7 @@ async def build_document(
     },
     operation="create from markdown",
 )
-async def create_from_markdown(
+def create_from_markdown(
     markdown_content: str,
     filename: str | None = None,
     file_path: str | None = None,
@@ -142,7 +142,7 @@ async def create_from_markdown(
     {"filename": PathRule(PathAccess.DOCX_WRITE, aliases=("file_path",))},
     operation="batch add content",
 )
-async def batch_add_content(
+def batch_add_content(
     elements: list[dict[str, Any]],
     filename: str | None = None,
     file_path: str | None = None,

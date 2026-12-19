@@ -26,8 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforced resource caps on table dimensions, batch elements, list nesting depth, and footnote `start_number`, and wired `font_name`/`font_size` in `customize_footnote_style`.
 - Preserved sibling run styling in `core_format_text`, supported cross-run and header/footer replacement with accurate counts in `core_find_and_replace_text`, and preserved multi-run formatting and interleaved table order in `core_merge_documents`.
 - Fixed Clark notation border replacement (`qn()`), duplicate `<w:shd>` removal, and unique bookmark `w:id` generation, updated `server.py` `instructions` for active `WORD_MCP_TOOLS` mode, and replaced `" | Pág. "` with `" | Page "`.
+- Restricted LibreOffice binary fallback in `core_convert_to_pdf` to `FileNotFoundError` only so `subprocess.TimeoutExpired` and `subprocess.CalledProcessError` raise `DocumentProcessingError` immediately without retrying a second 60-second timeout, and added per-thread `pythoncom.CoInitialize`/`CoUninitialize` around `docx2pdf` on Windows.
 
 ### Changed
+- Offloaded synchronous preflight validation (`_prepare_call` / `_fast_check_ooxml_zip`) and all 43 tool handlers via `asyncio.to_thread` in `tool_boundary`, converting tool implementations in `src/word_mcp/tools/*.py` to synchronous `def` functions while preserving async tool wrappers and external schemas.
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
 

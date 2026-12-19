@@ -6,15 +6,16 @@ and a unified OperationError boundary decorator for all MCP tools.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import os
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, Literal, ParamSpec, Protocol, TypeVar, cast, overload
 
 from fastmcp.exceptions import ToolError
 
@@ -28,7 +29,19 @@ from word_mcp.exception.exception_tools import ExceptionTool
 from word_mcp.utils.security import resolve_sandboxed_path
 
 
-F = TypeVar("F", bound=Callable[..., Any])
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+class _ToolBoundaryDecorator(Protocol):
+    @overload
+    def __call__(
+        self, func: Callable[P, Coroutine[Any, Any, R]]
+    ) -> Callable[P, Coroutine[Any, Any, R]]: ...
+
+    @overload
+    def __call__(self, func: Callable[P, R]) -> Callable[P, Coroutine[Any, Any, R]]: ...
+
 
 MAX_ZIP_ENTRIES = 5_000
 MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
@@ -360,10 +373,10 @@ def tool_boundary(
     *,
     operation: str | None = None,
     primary_path_param: str = "filename",
-) -> Callable[[F], F]:
+) -> _ToolBoundaryDecorator:
     """Unified preflight, sandbox, normalization, and OperationError boundary decorator."""
 
-    def decorator(func: F) -> F:
+    def decorator(func: Callable[..., Any]) -> Callable[..., Coroutine[Any, Any, Any]]:
         sig = inspect.signature(func)
         op_name = operation or func.__name__.replace("_", " ")
         is_coro = inspect.iscoroutinefunction(func)
@@ -447,20 +460,21 @@ def tool_boundary(
         if is_coro:
 
             @functools.wraps(func)
-            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+            async def async_coro_wrapper(*args: Any, **kwargs: Any) -> Any:
                 primary: str | None = None
                 try:
-                    call_args, call_kwargs, primary = _prepare_call(args, kwargs)
+                    call_args, call_kwargs, primary = await asyncio.to_thread(
+                        _prepare_call, args, kwargs
+                    )
                     return await func(*call_args, **call_kwargs)
                 except ToolError:
                     raise
                 except Exception as exc:
                     return _on_error(exc, primary, args, kwargs)
 
-            return cast(F, async_wrapper)
+            return async_coro_wrapper
 
-        @functools.wraps(func)
-        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+        def _run_sync(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
             primary: str | None = None
             try:
                 call_args, call_kwargs, primary = _prepare_call(args, kwargs)
@@ -470,14 +484,18 @@ def tool_boundary(
             except Exception as exc:
                 return _on_error(exc, primary, args, kwargs)
 
-        return cast(F, sync_wrapper)
+        @functools.wraps(func)
+        async def async_sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+            return await asyncio.to_thread(_run_sync, args, kwargs)
 
-    return decorator
+        return async_sync_wrapper
+
+    return cast(_ToolBoundaryDecorator, decorator)
 
 
 def validate_docx_read(
     param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+) -> _ToolBoundaryDecorator:
     """Boundary preset for read-only .docx tools."""
     return tool_boundary(
         {param_name: PathRule(PathAccess.DOCX_READ)},
@@ -488,7 +506,7 @@ def validate_docx_read(
 
 def validate_docx_write(
     param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+) -> _ToolBoundaryDecorator:
     """Boundary preset for read-write .docx tools."""
     return tool_boundary(
         {param_name: PathRule(PathAccess.DOCX_WRITE)},
@@ -499,7 +517,7 @@ def validate_docx_write(
 
 def validate_docx_create(
     param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+) -> _ToolBoundaryDecorator:
     """Boundary preset for creating or overwriting a .docx file."""
     return tool_boundary(
         {param_name: PathRule(PathAccess.DOCX_CREATE, default_ext=".docx")},
@@ -510,7 +528,7 @@ def validate_docx_create(
 
 def validate_file_read(
     param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+) -> _ToolBoundaryDecorator:
     """Boundary preset for shallow read of potentially encrypted .docx files."""
     return tool_boundary(
         {param_name: PathRule(PathAccess.FILE_READ_SHALLOW)},
@@ -521,7 +539,7 @@ def validate_file_read(
 
 def validate_file_write(
     param_name: str, *, operation: str | None = None
-) -> Callable[[F], F]:
+) -> _ToolBoundaryDecorator:
     """Boundary preset for shallow write of potentially encrypted .docx files."""
     return tool_boundary(
         {param_name: PathRule(PathAccess.FILE_WRITE_SHALLOW)},
