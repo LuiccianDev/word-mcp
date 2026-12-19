@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import inspect
+import logging
 import types
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -34,6 +35,8 @@ from word_mcp.tools import (
     protection_tools,
 )
 
+
+logger = logging.getLogger(__name__)
 
 _ToolFn = Callable[..., Awaitable[dict[str, Any]]]
 _PARAM_ALIASES: dict[str, str] = {"file_path": "filename"}
@@ -330,21 +333,31 @@ async def _dispatch(
     params: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Validate action/params against cached ActionSpec and invoke the handler."""
-    validated_params = _require_params_dict(group, action, params)
-    if action == "help":
-        return _handle_help(group, actions, validated_params)
+    try:
+        validated_params = _require_params_dict(group, action, params)
+        if action == "help":
+            return _handle_help(group, actions, validated_params)
 
-    handler = actions.get(action)
-    if handler is None:
-        valid = ", ".join(sorted(actions))
-        suggestion = _format_suggestion(action, sorted(actions))
-        raise ToolError(
-            f"Unknown action '{action}' for {group}.{suggestion} "
-            f"Valid: {valid}. Call with action='help' for parameter details."
+        handler = actions.get(action)
+        if handler is None:
+            valid = ", ".join(sorted(actions))
+            suggestion = _format_suggestion(action, sorted(actions))
+            raise ToolError(
+                f"Unknown action '{action}' for {group}.{suggestion} "
+                f"Valid: {valid}. Call with action='help' for parameter details."
+            )
+
+        spec = _get_action_spec(action, handler)
+        kwargs = spec.bind_and_validate(group, validated_params)
+    except ToolError as exc:
+        logger.warning(
+            "Compound dispatch rejected [group=%s action=%s]: %s",
+            group,
+            action,
+            exc,
         )
+        raise
 
-    spec = _get_action_spec(action, handler)
-    kwargs = spec.bind_and_validate(group, validated_params)
     return await handler(**kwargs)
 
 

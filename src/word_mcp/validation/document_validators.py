@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import logging
 import os
 import zipfile
 from collections.abc import Callable
@@ -29,6 +30,7 @@ from word_mcp.utils.security import resolve_sandboxed_path
 
 
 F = TypeVar("F", bound=Callable[..., Any])
+logger = logging.getLogger(__name__)
 
 MAX_ZIP_ENTRIES = 5_000
 MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
@@ -452,7 +454,8 @@ def tool_boundary(
                 try:
                     call_args, call_kwargs, primary = _prepare_call(args, kwargs)
                     return await func(*call_args, **call_kwargs)
-                except ToolError:
+                except ToolError as exc:
+                    logger.warning("ToolError in operation '%s': %s", op_name, exc)
                     raise
                 except Exception as exc:
                     return _on_error(exc, primary, args, kwargs)
@@ -465,7 +468,8 @@ def tool_boundary(
             try:
                 call_args, call_kwargs, primary = _prepare_call(args, kwargs)
                 return func(*call_args, **call_kwargs)
-            except ToolError:
+            except ToolError as exc:
+                logger.warning("ToolError in operation '%s': %s", op_name, exc)
                 raise
             except Exception as exc:
                 return _on_error(exc, primary, args, kwargs)

@@ -181,13 +181,23 @@ class ExceptionTool:
 
         from ..utils.logging_config import is_dev_mode
 
+        exc_info: Exception | bool = False
         if is_dev_mode():
-            exc_info: Exception | bool = (
+            exc_info = (
                 exception
                 if exception.__traceback__ is not None
                 else sys.exc_info()[2] is not None
             )
-            logger.error("%s", message, exc_info=exc_info)
+
+        logger.error(
+            "Tool error [error_type=%s operation=%s filename=%s recoverable=%s]: %s",
+            op_error.error_type,
+            operation or "-",
+            filename or "-",
+            op_error.recoverable,
+            message,
+            exc_info=exc_info,
+        )
 
         final_error = op_error.model_copy(update={"message": message})
         exclude = {"details"} if final_error.details is None else set()
