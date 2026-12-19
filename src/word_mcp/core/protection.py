@@ -22,6 +22,7 @@ from word_mcp.exception import (
     SecurityError,
     ValidationError,
 )
+from word_mcp.utils.document_utils import iter_unique_table_cells
 from word_mcp.utils.security import resolve_sandboxed_path
 
 
@@ -139,7 +140,9 @@ def _compute_document_content_hash(doc: Document) -> str:
         if para_texts and para_texts[-1] == "":
             para_texts.pop()
     table_texts = [
-        cell.text for table in doc.tables for row in table.rows for cell in row.cells
+        cell.text
+        for table in doc.tables
+        for _, _, cell in iter_unique_table_cells(table)
     ]
     header_footer_texts = [
         p.text

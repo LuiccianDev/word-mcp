@@ -10,11 +10,28 @@ import contextlib
 import os
 import shutil
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from docx import Document
 from docx.document import Document as DocumentType
+
+
+if TYPE_CHECKING:
+    from docx.table import Table, _Cell
+
+
+def iter_unique_table_cells(table: Table) -> Iterator[tuple[int, int, _Cell]]:
+    """Yield (row_idx, col_idx, cell) once per unique underlying <w:tc> element."""
+    seen: set[Any] = set()
+    for r_idx, row in enumerate(table.rows):
+        for c_idx, cell in enumerate(row.cells):
+            tc = cell._tc
+            if tc in seen:
+                continue
+            seen.add(tc)
+            yield r_idx, c_idx, cell
 
 
 def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
@@ -26,11 +43,10 @@ def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
             text_parts.append(paragraph.text)
 
     for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    if paragraph.text.strip():
-                        text_parts.append(paragraph.text)
+        for _, _, cell in iter_unique_table_cells(table):
+            for paragraph in cell.paragraphs:
+                if paragraph.text.strip():
+                    text_parts.append(paragraph.text)
 
     return {"status": "success", "text": "\n".join(text_parts)}
 

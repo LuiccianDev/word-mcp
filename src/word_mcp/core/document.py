@@ -29,7 +29,10 @@ from word_mcp.core.styles import (
 )
 from word_mcp.core.tables import copy_table
 from word_mcp.exception import ConfigurationError, DocumentProcessingError
-from word_mcp.utils.document_utils import ensure_docx_extension
+from word_mcp.utils.document_utils import (
+    ensure_docx_extension,
+    iter_unique_table_cells,
+)
 
 
 MAX_FIND_TEXT_MATCHES = 100
@@ -295,9 +298,8 @@ def _iter_searchable_elements(doc: DocumentType) -> Iterator[tuple[str, Any]]:
     for i, para in enumerate(doc.paragraphs):
         yield f"Paragraph {i}", para
     for t_idx, table in enumerate(doc.tables):
-        for r_idx, row in enumerate(table.rows):
-            for c_idx, cell in enumerate(row.cells):
-                yield f"Table {t_idx}, Row {r_idx}, Cell {c_idx}", cell
+        for r_idx, c_idx, cell in iter_unique_table_cells(table):
+            yield f"Table {t_idx}, Row {r_idx}, Cell {c_idx}", cell
 
 
 def core_find_text(
