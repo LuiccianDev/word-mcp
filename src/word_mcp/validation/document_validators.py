@@ -10,7 +10,7 @@ import functools
 import inspect
 import os
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -35,6 +35,7 @@ MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_SINGLE_ENTRY_BYTES = 50 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 100
 RATIO_CHECK_THRESHOLD_BYTES = 1024 * 1024
+DEFAULT_PATH_ALIASES: dict[str, str] = {"file_path": "filename"}
 
 
 class PathAccess(StrEnum):
@@ -153,15 +154,25 @@ def _fast_check_ooxml_zip(path: Path) -> None:
         )
 
 
+def _find_nearest_existing_ancestor(path: Path) -> Path | None:
+    """Return the closest existing ancestor directory or file for ``path``."""
+    for ancestor in path.parents:
+        if ancestor.exists():
+            return ancestor
+    return None
+
+
 def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
-    """Check if a file is writeable or can be created in its parent directory."""
+    """Check if a file is writeable or can be created under its nearest existing ancestor."""
     try:
         path = Path(path_value).resolve()
-        parent = path.parent
-        if not parent.exists():
-            return False, f"Parent directory '{parent}' does not exist."
-        if not os.access(parent, os.W_OK):
-            return False, f"Parent directory '{parent}' is not writeable."
+        ancestor = _find_nearest_existing_ancestor(path)
+        if ancestor is None:
+            return False, f"Parent directory '{path.parent}' does not exist."
+        if not ancestor.is_dir():
+            return False, f"Ancestor path '{ancestor}' is not a directory."
+        if not os.access(ancestor, os.W_OK):
+            return False, f"Parent directory '{ancestor}' is not writeable."
         if path.exists() and not os.access(path, os.W_OK):
             return False, f"File '{path}' is not writeable."
         return True, ""
@@ -205,53 +216,40 @@ def _require_docx_suffix(resolved: Path, param_name: str, is_existing: bool) -> 
         )
 
 
-def validate_path(
-    raw_path: Any,
-    access: PathAccess,
-    *,
-    param_name: str = "filename",
-    default_ext: str | None = None,
+def _validate_create_file(
+    resolved: Path, policy: _AccessPolicy, param_name: str
 ) -> Path:
-    """Enforce sandbox containment, file/dir preconditions, and fast OOXML checks."""
-    if not isinstance(raw_path, str):
+    """Validate preconditions for creating or overwriting a file without creating directories."""
+    if policy.require_docx:
+        _require_docx_suffix(resolved, param_name, is_existing=False)
+    if resolved.exists() and resolved.is_dir():
         raise ValidationError(
-            f"Parameter '{param_name}' must be a string path.",
-            suggestion=f"Provide a valid file path string for '{param_name}'.",
+            f"Path '{resolved}' is a directory.",
+            suggestion=f"Provide a file path rather than a directory for '{param_name}'.",
             details={"param": param_name},
         )
+    if policy.require_writeable:
+        _ensure_writeable(resolved)
+    return resolved
 
-    candidate = _normalize_extension(raw_path, default_ext)
-    # Sandbox check runs first so out-of-sandbox paths never leak filesystem existence.
-    resolved = resolve_sandboxed_path(candidate, param_name=param_name)
-    policy = _ACCESS_POLICIES[access]
 
-    if policy.kind == "create_file":
-        if policy.require_docx:
-            _require_docx_suffix(resolved, param_name, is_existing=False)
-        if resolved.exists() and resolved.is_dir():
-            raise ValidationError(
-                f"Path '{resolved}' is a directory.",
-                suggestion=f"Provide a file path rather than a directory for '{param_name}'.",
-                details={"param": param_name},
-            )
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        if policy.require_writeable:
-            _ensure_writeable(resolved)
-        return resolved
+def _validate_read_dir(resolved: Path) -> Path:
+    """Validate preconditions for reading an existing directory."""
+    if not resolved.exists():
+        raise ContextualFileNotFoundError(
+            f"Directory '{resolved}' does not exist.",
+            suggestion="Verify the directory path exists within WORD_MCP_DIRS.",
+        )
+    if not resolved.is_dir():
+        raise ValidationError(
+            f"Path '{resolved}' is not a directory.",
+            suggestion="Provide an existing directory path within WORD_MCP_DIRS.",
+        )
+    return resolved
 
-    if policy.kind == "read_dir":
-        if not resolved.exists():
-            raise ContextualFileNotFoundError(
-                f"Directory '{resolved}' does not exist.",
-                suggestion="Verify the directory path exists within WORD_MCP_DIRS.",
-            )
-        if not resolved.is_dir():
-            raise ValidationError(
-                f"Path '{resolved}' is not a directory.",
-                suggestion="Provide an existing directory path within WORD_MCP_DIRS.",
-            )
-        return resolved
 
+def _validate_read_file(resolved: Path, policy: _AccessPolicy, param_name: str) -> Path:
+    """Validate preconditions for reading or modifying an existing file."""
     if not resolved.exists():
         suggestion = (
             "Verify the path with list_available_documents, or create the document "
@@ -281,6 +279,33 @@ def validate_path(
         _ensure_writeable(resolved)
 
     return resolved
+
+
+def validate_path(
+    raw_path: Any,
+    access: PathAccess,
+    *,
+    param_name: str = "filename",
+    default_ext: str | None = None,
+) -> Path:
+    """Enforce sandbox containment, file/dir preconditions, and fast OOXML checks."""
+    if not isinstance(raw_path, str):
+        raise ValidationError(
+            f"Parameter '{param_name}' must be a string path.",
+            suggestion=f"Provide a valid file path string for '{param_name}'.",
+            details={"param": param_name},
+        )
+
+    candidate = _normalize_extension(raw_path, default_ext)
+    # Sandbox check runs first so out-of-sandbox paths never leak filesystem existence.
+    resolved = resolve_sandboxed_path(candidate, param_name=param_name)
+    policy = _ACCESS_POLICIES[access]
+
+    if policy.kind == "create_file":
+        return _validate_create_file(resolved, policy, param_name)
+    if policy.kind == "read_dir":
+        return _validate_read_dir(resolved)
+    return _validate_read_file(resolved, policy, param_name)
 
 
 def _validate_docx_path(path_str: str) -> dict[str, Any] | None:
@@ -320,6 +345,66 @@ def _extract_primary_hint(
     return None
 
 
+def _merge_alias_value(
+    normalized: dict[str, Any],
+    canonical: str,
+    alias: str,
+    alias_val: Any,
+    *,
+    allow_equal: bool,
+) -> None:
+    """Merge a single alias value into ``normalized`` or raise ``ValidationError``."""
+    if not allow_equal:
+        if canonical in normalized:
+            raise ValidationError(
+                f"Provide either '{canonical}' or '{alias}', not both.",
+                suggestion=f"Use '{canonical}' as the canonical parameter.",
+            )
+        normalized[canonical] = alias_val
+        return
+
+    if alias_val is None:
+        return
+
+    primary_val = normalized.get(canonical)
+    if primary_val is None or primary_val == "":
+        normalized[canonical] = alias_val
+        return
+
+    if alias_val != "" and str(primary_val) != str(alias_val):
+        raise ValidationError(
+            f"Provide either '{canonical}' or '{alias}', not both with different values.",
+            suggestion=f"Use '{canonical}' as the canonical path parameter.",
+        )
+
+
+def normalize_param_aliases(
+    params: Mapping[str, Any],
+    alias_to_canonical: Mapping[str, str],
+    *,
+    valid_names: Collection[str] | None = None,
+    allow_equal: bool = False,
+) -> dict[str, Any]:
+    """Normalize parameter aliases onto canonical names and detect conflicts."""
+    normalized = dict(params)
+    for alias, canonical in alias_to_canonical.items():
+        if alias not in normalized:
+            continue
+        if valid_names is not None and (
+            canonical not in valid_names or alias in valid_names
+        ):
+            continue
+        alias_val = normalized.pop(alias)
+        _merge_alias_value(
+            normalized,
+            canonical,
+            alias,
+            alias_val,
+            allow_equal=allow_equal,
+        )
+    return normalized
+
+
 def _resolve_rule_value(
     param_name: str,
     rule: PathRule,
@@ -327,23 +412,20 @@ def _resolve_rule_value(
     extra_kwargs: dict[str, Any],
 ) -> Any:
     """Resolve parameter value from canonical param, aliases, or fallback."""
-    primary_val = arguments.get(param_name)
-    alias_hits: list[tuple[str, Any]] = []
+    candidate_params: dict[str, Any] = {param_name: arguments.get(param_name)}
     for alias in rule.aliases:
         if alias in arguments and arguments[alias] is not None:
-            alias_hits.append((alias, arguments[alias]))
+            candidate_params[alias] = arguments[alias]
         elif alias in extra_kwargs and extra_kwargs[alias] is not None:
-            alias_hits.append((alias, extra_kwargs[alias]))
+            candidate_params[alias] = extra_kwargs[alias]
 
-    for alias_name, alias_val in alias_hits:
-        if primary_val is not None and primary_val != "" and alias_val != "":
-            if str(primary_val) != str(alias_val):
-                raise ValidationError(
-                    f"Provide either '{param_name}' or '{alias_name}', not both with different values.",
-                    suggestion=f"Use '{param_name}' as the canonical path parameter.",
-                )
-        elif primary_val is None or primary_val == "":
-            primary_val = alias_val
+    alias_map = {alias: param_name for alias in rule.aliases}
+    normalized = normalize_param_aliases(
+        candidate_params,
+        alias_map,
+        allow_equal=True,
+    )
+    primary_val = normalized.get(param_name)
 
     if primary_val is None and rule.fallback_from:
         fallback_val = arguments.get(rule.fallback_from)
@@ -353,6 +435,189 @@ def _resolve_rule_value(
             )
 
     return primary_val
+
+
+def _extract_external_aliases(
+    sig: inspect.Signature,
+    rules: dict[str, PathRule],
+    kwargs: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Separate keyword aliases not declared in ``sig`` from bindable call kwargs."""
+    call_kwargs = dict(kwargs)
+    extra_kwargs: dict[str, Any] = {}
+    for rule in rules.values():
+        for alias in rule.aliases:
+            if alias in call_kwargs and alias not in sig.parameters:
+                extra_kwargs[alias] = call_kwargs.pop(alias)
+    return call_kwargs, extra_kwargs
+
+
+def _validate_rule_many(param_name: str, rule: PathRule, raw_val: Any) -> list[str]:
+    """Validate a non-empty list of paths against ``rule``."""
+    if not isinstance(raw_val, list) or not raw_val:
+        raise ValidationError(
+            f"Parameter '{param_name}' must be a non-empty list of file paths.",
+            suggestion=f"Provide one or more valid paths in '{param_name}'.",
+            details={"param": param_name},
+        )
+    return [
+        str(
+            validate_path(
+                item,
+                rule.access,
+                param_name=param_name,
+                default_ext=rule.default_ext,
+            )
+        )
+        for item in raw_val
+    ]
+
+
+def _apply_path_rule(
+    param_name: str,
+    rule: PathRule,
+    bound_arguments: dict[str, Any],
+    extra_kwargs: dict[str, Any],
+    sig_parameters: Mapping[str, inspect.Parameter] | None = None,
+) -> str | None:
+    """Resolve and validate a single ``PathRule``, updating ``bound_arguments`` in place."""
+    raw_val = _resolve_rule_value(param_name, rule, bound_arguments, extra_kwargs)
+    if raw_val is None:
+        if rule.required:
+            raise ValidationError(
+                f"Missing required parameter '{param_name}'.",
+                suggestion=f"Provide a valid path for '{param_name}'.",
+                details={"param": param_name},
+            )
+        return None
+
+    if rule.many:
+        bound_arguments[param_name] = _validate_rule_many(param_name, rule, raw_val)
+        return None
+
+    resolved = validate_path(
+        raw_val,
+        rule.access,
+        param_name=param_name,
+        default_ext=rule.default_ext,
+    )
+    resolved_str = str(resolved)
+    if param_name in bound_arguments or (
+        sig_parameters is not None and param_name in sig_parameters
+    ):
+        bound_arguments[param_name] = resolved_str
+    for alias in rule.aliases:
+        if alias in bound_arguments:
+            bound_arguments[alias] = None
+    return resolved_str
+
+
+def _prepare_boundary_call(
+    sig: inspect.Signature,
+    rules: dict[str, PathRule],
+    primary_path_param: str,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> tuple[tuple[Any, ...], dict[str, Any], str | None]:
+    """Bind arguments, normalize aliases, and validate all configured path rules."""
+    call_kwargs, extra_kwargs = _extract_external_aliases(sig, rules, kwargs)
+    bound = sig.bind_partial(*args, **call_kwargs)
+    bound.apply_defaults()
+    primary_hint = _extract_primary_hint(sig, primary_path_param, rules, args, kwargs)
+
+    for param_name, rule in rules.items():
+        resolved_str = _apply_path_rule(
+            param_name, rule, bound.arguments, extra_kwargs, sig.parameters
+        )
+        if param_name == primary_path_param and resolved_str is not None:
+            primary_hint = resolved_str
+
+    return bound.args, bound.kwargs, primary_hint
+
+
+def _handle_boundary_error(
+    exc: Exception,
+    *,
+    sig: inspect.Signature,
+    primary_path_param: str,
+    rules: dict[str, PathRule],
+    op_name: str,
+    primary: str | None,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a canonical OperationError payload using the best available path context."""
+    if primary is None:
+        primary = _extract_primary_hint(sig, primary_path_param, rules, args, kwargs)
+    return ExceptionTool.handle_error(exc, filename=primary, operation=op_name)
+
+
+def _wrap_async_tool(
+    func: F,
+    sig: inspect.Signature,
+    rules: dict[str, PathRule],
+    primary_path_param: str,
+    op_name: str,
+) -> F:
+    """Wrap an async tool function with boundary validation and error handling."""
+
+    @functools.wraps(func)
+    async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+        primary: str | None = None
+        try:
+            call_args, call_kwargs, primary = _prepare_boundary_call(
+                sig, rules, primary_path_param, args, kwargs
+            )
+            return await func(*call_args, **call_kwargs)
+        except ToolError:
+            raise
+        except Exception as exc:
+            return _handle_boundary_error(
+                exc,
+                sig=sig,
+                primary_path_param=primary_path_param,
+                rules=rules,
+                op_name=op_name,
+                primary=primary,
+                args=args,
+                kwargs=kwargs,
+            )
+
+    return cast(F, async_wrapper)
+
+
+def _wrap_sync_tool(
+    func: F,
+    sig: inspect.Signature,
+    rules: dict[str, PathRule],
+    primary_path_param: str,
+    op_name: str,
+) -> F:
+    """Wrap a sync tool function with boundary validation and error handling."""
+
+    @functools.wraps(func)
+    def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+        primary: str | None = None
+        try:
+            call_args, call_kwargs, primary = _prepare_boundary_call(
+                sig, rules, primary_path_param, args, kwargs
+            )
+            return func(*call_args, **call_kwargs)
+        except ToolError:
+            raise
+        except Exception as exc:
+            return _handle_boundary_error(
+                exc,
+                sig=sig,
+                primary_path_param=primary_path_param,
+                rules=rules,
+                op_name=op_name,
+                primary=primary,
+                args=args,
+                kwargs=kwargs,
+            )
+
+    return cast(F, sync_wrapper)
 
 
 def tool_boundary(
@@ -366,111 +631,9 @@ def tool_boundary(
     def decorator(func: F) -> F:
         sig = inspect.signature(func)
         op_name = operation or func.__name__.replace("_", " ")
-        is_coro = inspect.iscoroutinefunction(func)
-
-        def _prepare_call(
-            args: tuple[Any, ...], kwargs: dict[str, Any]
-        ) -> tuple[tuple[Any, ...], dict[str, Any], str | None]:
-            call_kwargs = dict(kwargs)
-            extra_kwargs: dict[str, Any] = {}
-            for rule in rules.values():
-                for alias in rule.aliases:
-                    if alias in call_kwargs and alias not in sig.parameters:
-                        extra_kwargs[alias] = call_kwargs.pop(alias)
-
-            bound = sig.bind_partial(*args, **call_kwargs)
-            bound.apply_defaults()
-            primary_hint = _extract_primary_hint(
-                sig, primary_path_param, rules, args, kwargs
-            )
-
-            for param_name, rule in rules.items():
-                raw_val = _resolve_rule_value(
-                    param_name, rule, bound.arguments, extra_kwargs
-                )
-                if raw_val is None:
-                    if rule.required:
-                        raise ValidationError(
-                            f"Missing required parameter '{param_name}'.",
-                            suggestion=f"Provide a valid path for '{param_name}'.",
-                            details={"param": param_name},
-                        )
-                    continue
-
-                if rule.many:
-                    if not isinstance(raw_val, list) or not raw_val:
-                        raise ValidationError(
-                            f"Parameter '{param_name}' must be a non-empty list of file paths.",
-                            suggestion=f"Provide one or more valid paths in '{param_name}'.",
-                            details={"param": param_name},
-                        )
-                    bound.arguments[param_name] = [
-                        str(
-                            validate_path(
-                                item,
-                                rule.access,
-                                param_name=param_name,
-                                default_ext=rule.default_ext,
-                            )
-                        )
-                        for item in raw_val
-                    ]
-                else:
-                    resolved = validate_path(
-                        raw_val,
-                        rule.access,
-                        param_name=param_name,
-                        default_ext=rule.default_ext,
-                    )
-                    if param_name in bound.arguments:
-                        bound.arguments[param_name] = str(resolved)
-                    for alias in rule.aliases:
-                        if alias in bound.arguments:
-                            bound.arguments[alias] = None
-                    if param_name == primary_path_param:
-                        primary_hint = str(resolved)
-
-            return bound.args, bound.kwargs, primary_hint
-
-        def _on_error(
-            exc: Exception,
-            primary: str | None,
-            args: tuple[Any, ...],
-            kwargs: dict[str, Any],
-        ) -> dict[str, Any]:
-            if primary is None:
-                primary = _extract_primary_hint(
-                    sig, primary_path_param, rules, args, kwargs
-                )
-            return ExceptionTool.handle_error(exc, filename=primary, operation=op_name)
-
-        if is_coro:
-
-            @functools.wraps(func)
-            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                primary: str | None = None
-                try:
-                    call_args, call_kwargs, primary = _prepare_call(args, kwargs)
-                    return await func(*call_args, **call_kwargs)
-                except ToolError:
-                    raise
-                except Exception as exc:
-                    return _on_error(exc, primary, args, kwargs)
-
-            return cast(F, async_wrapper)
-
-        @functools.wraps(func)
-        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-            primary: str | None = None
-            try:
-                call_args, call_kwargs, primary = _prepare_call(args, kwargs)
-                return func(*call_args, **call_kwargs)
-            except ToolError:
-                raise
-            except Exception as exc:
-                return _on_error(exc, primary, args, kwargs)
-
-        return cast(F, sync_wrapper)
+        if inspect.iscoroutinefunction(func):
+            return _wrap_async_tool(func, sig, rules, primary_path_param, op_name)
+        return _wrap_sync_tool(func, sig, rules, primary_path_param, op_name)
 
     return decorator
 
