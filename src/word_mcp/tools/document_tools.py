@@ -6,6 +6,7 @@ Word documents with security checks for file system access.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -247,7 +248,7 @@ async def convert_to_pdf(
     filename: str, output_filename: str | None = None
 ) -> dict[str, Any]:
     """Convert a Word document to PDF format."""
-    pdf_path = core_convert_to_pdf(filename, output_filename)
+    pdf_path = await asyncio.to_thread(core_convert_to_pdf, filename, output_filename)
     return {
         "status": "success",
         "message": "Document successfully converted to PDF",

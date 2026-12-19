@@ -5,13 +5,18 @@ This module provides functionality for document lifecycle management,
 including creation, copying, merging, and conversion.
 """
 
+import contextlib
+import importlib.util
 import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
+from pathlib import Path
 from re import Pattern
 from typing import Any
 
@@ -36,6 +41,7 @@ MAX_FIND_TEXT_MATCHES = 100
 FIND_TEXT_CONTEXT_BEFORE = 40
 FIND_TEXT_CONTEXT_AFTER = 60
 MAX_READ_RANGE_CHARS = 50_000
+PDF_CONVERSION_TIMEOUT_SECONDS = 60
 
 
 def core_create_document(
@@ -168,6 +174,115 @@ def core_merge_documents(
     return target_filename
 
 
+def _coerce_output_text(data: str | bytes | None) -> str:
+    """Normalize captured subprocess stdout/stderr data to a stripped string."""
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace").strip()
+    return data.strip()
+
+
+def _format_process_diagnostics(
+    stdout: str | bytes | None, stderr: str | bytes | None
+) -> str:
+    """Extract concise diagnostic output from subprocess streams, preferring stderr."""
+    stderr_text = _coerce_output_text(stderr)
+    if stderr_text:
+        return stderr_text
+    return _coerce_output_text(stdout)
+
+
+def _terminate_process(
+    proc: subprocess.Popen[str], *, use_process_group: bool
+) -> tuple[str, str]:
+    """Terminate a subprocess (and its process group on POSIX) and drain output."""
+    killpg = getattr(os, "killpg", None)
+    if use_process_group and callable(killpg):
+        sig = getattr(signal, "SIGKILL", signal.SIGTERM)
+        try:
+            killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+    else:
+        with contextlib.suppress(ProcessLookupError, OSError):
+            proc.kill()
+
+    try:
+        out_after, err_after = proc.communicate(timeout=5)
+        return _coerce_output_text(out_after), _coerce_output_text(err_after)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            proc.wait(timeout=1)
+        return "", ""
+
+
+def _run_docx2pdf_isolated(
+    filename: str,
+    output_filename: str,
+    timeout: float = PDF_CONVERSION_TIMEOUT_SECONDS,
+) -> str:
+    """Run docx2pdf.convert in a bounded child process with atomic output staging."""
+    try:
+        spec = importlib.util.find_spec("docx2pdf")
+    except (ImportError, ValueError):
+        spec = None
+    if spec is None:
+        raise ImportError("No module named 'docx2pdf'")
+
+    worker_code = (
+        "import sys; from docx2pdf import convert; convert(sys.argv[1], sys.argv[2])"
+    )
+    use_process_group = os.name != "nt"
+
+    with atomic_write_target(output_filename) as tmp_path:
+        cmd = [sys.executable, "-c", worker_code, filename, str(tmp_path)]
+        popen_kwargs: dict[str, Any] = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+        }
+        if use_process_group:
+            popen_kwargs["start_new_session"] = True
+
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            out_after, err_after = _terminate_process(
+                proc, use_process_group=use_process_group
+            )
+            details = _format_process_diagnostics(
+                exc.output or out_after, exc.stderr or err_after
+            )
+            detail_suffix = f" Details: {details}" if details else ""
+            raise DocumentProcessingError(
+                f"PDF conversion via docx2pdf timed out after {timeout}s.{detail_suffix}",
+                suggestion="Verify Microsoft Word is responsive and the document is not locked.",
+            ) from exc
+        except BaseException:
+            _terminate_process(proc, use_process_group=use_process_group)
+            raise
+
+        if proc.returncode != 0:
+            details = _format_process_diagnostics(stdout, stderr)
+            detail_suffix = f": {details}" if details else ""
+            raise DocumentProcessingError(
+                f"docx2pdf conversion failed with exit code {proc.returncode}{detail_suffix}",
+                suggestion="Verify Microsoft Word is available and the document is not locked.",
+            )
+
+        if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+            details = _format_process_diagnostics(stdout, stderr)
+            detail_suffix = f" Details: {details}" if details else ""
+            raise DocumentProcessingError(
+                f"docx2pdf exited cleanly without producing a PDF output file.{detail_suffix}",
+                suggestion="Verify Microsoft Word is available and the document is not locked.",
+            )
+
+    return output_filename
+
+
 def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> str:
     """Convert a Word document to PDF format."""
     filename = os.path.abspath(filename)
@@ -184,18 +299,18 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
     os.makedirs(output_dir, exist_ok=True)
 
     system = platform.system()
+    timeout = PDF_CONVERSION_TIMEOUT_SECONDS
 
     if system == "Windows":
         try:
-            from docx2pdf import convert
-
-            convert(filename, output_filename)
-            return output_filename
+            return _run_docx2pdf_isolated(filename, output_filename, timeout=timeout)
         except ImportError as exc:
             raise ConfigurationError(
                 "docx2pdf is required for PDF conversion on Windows.",
                 suggestion="Install docx2pdf and ensure Microsoft Word is available.",
             ) from exc
+        except DocumentProcessingError:
+            raise
         except Exception as exc:
             raise DocumentProcessingError(
                 f"PDF conversion failed: {exc}",
@@ -209,14 +324,20 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
             else ["soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice"]
         )
 
-        last_error: Exception | None = None
+        last_error_message: str | None = None
         for cmd_name in lo_commands:
             try:
-                with tempfile.TemporaryDirectory(
-                    dir=output_dir, prefix=".word_mcp_pdf_"
-                ) as staging_dir:
+                with (
+                    tempfile.TemporaryDirectory(
+                        dir=output_dir, prefix=".word_mcp_pdf_"
+                    ) as staging_dir,
+                    tempfile.TemporaryDirectory(
+                        prefix=".word_mcp_lo_profile_"
+                    ) as profile_dir,
+                ):
                     cmd = [
                         cmd_name,
+                        f"-env:UserInstallation={Path(profile_dir).as_uri()}",
                         "--headless",
                         "--convert-to",
                         "pdf",
@@ -224,38 +345,69 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                         staging_dir,
                         filename,
                     ]
-                    subprocess.run(
-                        cmd, capture_output=True, text=True, timeout=60, check=True
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        start_new_session=True,
                     )
+                    try:
+                        stdout, stderr = proc.communicate(timeout=timeout)
+                    except subprocess.TimeoutExpired as exc:
+                        out_after, err_after = _terminate_process(
+                            proc, use_process_group=True
+                        )
+                        details = _format_process_diagnostics(
+                            exc.output or out_after, exc.stderr or err_after
+                        )
+                        detail_suffix = f" stderr: {details}" if details else ""
+                        raise DocumentProcessingError(
+                            f"LibreOffice PDF conversion ('{cmd_name}') timed out after {timeout}s.{detail_suffix}",
+                            suggestion="Check for corrupt document content or hung LibreOffice filters and try again.",
+                        ) from exc
+                    except BaseException:
+                        _terminate_process(proc, use_process_group=True)
+                        raise
+
+                    if proc.returncode != 0:
+                        details = _format_process_diagnostics(stdout, stderr)
+                        detail_suffix = f" stderr: {details}" if details else ""
+                        last_error_message = (
+                            f"LibreOffice ('{cmd_name}') exited with code "
+                            f"{proc.returncode}.{detail_suffix}"
+                        )
+                        break
 
                     base_name = os.path.basename(filename)
                     pdf_base_name = os.path.splitext(base_name)[0] + ".pdf"
                     staged_pdf = os.path.join(staging_dir, pdf_base_name)
 
                     if not os.path.isfile(staged_pdf):
-                        raise subprocess.SubprocessError(
-                            "LibreOffice exited cleanly without producing a PDF output file."
+                        details = _format_process_diagnostics(stdout, stderr)
+                        detail_suffix = f" stderr: {details}" if details else ""
+                        last_error_message = (
+                            "LibreOffice exited cleanly without producing a PDF "
+                            f"output file.{detail_suffix}"
                         )
+                        break
 
                     os.replace(staged_pdf, output_filename)
                 return output_filename
-            except (subprocess.SubprocessError, FileNotFoundError) as exc:
-                last_error = exc
+            except FileNotFoundError as exc:
+                last_error_message = str(exc)
                 continue
 
         try:
-            from docx2pdf import convert
-
-            convert(filename, output_filename)
-            return output_filename
+            return _run_docx2pdf_isolated(filename, output_filename, timeout=timeout)
         except ImportError as exc:
             raise ConfigurationError(
-                f"PDF conversion requires LibreOffice or docx2pdf ({last_error}).",
+                f"PDF conversion requires LibreOffice or docx2pdf ({last_error_message}).",
                 suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
             ) from exc
         except Exception as exc:
             raise DocumentProcessingError(
-                f"PDF conversion failed. LibreOffice error: {last_error}. Fallback error: {exc}",
+                f"PDF conversion failed. LibreOffice error: {last_error_message}. Fallback error: {exc}",
                 suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
             ) from exc
 
