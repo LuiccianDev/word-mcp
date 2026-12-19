@@ -25,6 +25,7 @@ from word_mcp.exception.exception_core import (
     ValidationError,
 )
 from word_mcp.exception.exception_tools import ExceptionTool
+from word_mcp.utils.document_utils import normalize_extension
 from word_mcp.utils.security import resolve_sandboxed_path
 
 
@@ -170,12 +171,7 @@ def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
 
 
 def _normalize_extension(raw_path: str, default_ext: str | None) -> str:
-    if not default_ext or not raw_path.strip() or "\x00" in raw_path:
-        return raw_path
-    ext = default_ext if default_ext.startswith(".") else f".{default_ext}"
-    if not raw_path.lower().endswith(ext.lower()):
-        return f"{raw_path}{ext}"
-    return raw_path
+    return normalize_extension(raw_path, default_ext)
 
 
 def _ensure_writeable(resolved: Path) -> None:

@@ -10,40 +10,7 @@ from docx.document import Document as DocumentType
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
-from word_mcp.core.styles import DEFAULT_SETTINGS
-
-
-def _resolve_color(color: str) -> tuple[RGBColor, str]:
-    lower = color.lower()
-    if lower in DEFAULT_SETTINGS.colors:
-        return DEFAULT_SETTINGS.colors[lower], lower
-    try:
-        return RGBColor.from_string(color.lstrip("#")), color
-    except (ValueError, AttributeError):
-        return RGBColor(0, 0, 0), "default (black)"
-
-
-def _copy_base_props(
-    target_run: Any,
-    bold: bool | None,
-    italic: bool | None,
-    underline: bool | None,
-    font_name: str | None,
-    font_size: Any,
-    color_rgb: RGBColor | None,
-) -> None:
-    if bold is not None:
-        target_run.bold = bold
-    if italic is not None:
-        target_run.italic = italic
-    if underline is not None:
-        target_run.underline = underline
-    if font_name is not None:
-        target_run.font.name = font_name
-    if font_size is not None:
-        target_run.font.size = font_size
-    if color_rgb is not None:
-        target_run.font.color.rgb = color_rgb
+from word_mcp.core.styles import DEFAULT_SETTINGS, apply_run_formatting
 
 
 def core_format_text(
@@ -102,7 +69,7 @@ def core_format_text(
 
     resolved_rgb: RGBColor | None = None
     if color:
-        resolved_rgb, color_label = _resolve_color(color)
+        resolved_rgb, color_label = DEFAULT_SETTINGS.resolve_color(color)
         formatting_applied["color"] = color_label
     if font_size is not None:
         formatting_applied["font_size"] = font_size
@@ -131,12 +98,24 @@ def core_format_text(
 
         for seg_text, in_target in segments:
             new_run = paragraph.add_run(seg_text)
-            _copy_base_props(
-                new_run, r_bold, r_italic, r_underline, r_fname, r_fsize, r_color
+            apply_run_formatting(
+                new_run,
+                bold=r_bold,
+                italic=r_italic,
+                underline=r_underline,
+                font_name=r_fname,
+                font_size=r_fsize,
+                color_rgb=r_color,
             )
             if in_target:
-                _copy_base_props(
-                    new_run, bold, italic, underline, font_name, target_pt, resolved_rgb
+                apply_run_formatting(
+                    new_run,
+                    bold=bold,
+                    italic=italic,
+                    underline=underline,
+                    font_name=font_name,
+                    font_size=target_pt,
+                    color_rgb=resolved_rgb,
                 )
 
         cursor = r_end

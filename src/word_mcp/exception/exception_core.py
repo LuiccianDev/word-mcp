@@ -15,11 +15,14 @@ class _ContextualErrorMixin:
     suggestion: str | None
     details: dict[str, Any] | None
 
-    def _init_context(
+    def __init__(
         self,
+        message: str,
+        *,
         suggestion: str | None = None,
         details: dict[str, Any] | None = None,
     ) -> None:
+        super().__init__(message)  # type: ignore[call-arg]
         self.suggestion = suggestion
         self.details = details
 
@@ -31,16 +34,6 @@ class DocumentProcessingError(_ContextualErrorMixin, Exception):
     manipulation, such as adding content, formatting, or saving documents.
     """
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        suggestion: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self._init_context(suggestion=suggestion, details=details)
-
 
 class ValidationError(_ContextualErrorMixin, ValueError):
     """Raised when input validation fails.
@@ -49,32 +42,12 @@ class ValidationError(_ContextualErrorMixin, ValueError):
     parameters or data that doesn't meet the required criteria.
     """
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        suggestion: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self._init_context(suggestion=suggestion, details=details)
-
 
 class FileOperationError(_ContextualErrorMixin, IOError):
     """Raised when there is an error performing file operations.
 
     This includes errors related to reading, writing, or accessing files.
     """
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        suggestion: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self._init_context(suggestion=suggestion, details=details)
 
 
 class SecurityError(_ContextualErrorMixin, PermissionError):
@@ -84,32 +57,12 @@ class SecurityError(_ContextualErrorMixin, PermissionError):
     while mapping explicitly to 'security_violation' in ExceptionTool.
     """
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        suggestion: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self._init_context(suggestion=suggestion, details=details)
-
 
 class StyleError(_ContextualErrorMixin, Exception):
     """Raised when there is an error related to document styles.
 
     This includes missing styles, invalid style names, or style application errors.
     """
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        suggestion: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self._init_context(suggestion=suggestion, details=details)
 
 
 class ConfigurationError(_ContextualErrorMixin, Exception):
@@ -118,26 +71,6 @@ class ConfigurationError(_ContextualErrorMixin, Exception):
     This includes missing or invalid configuration settings.
     """
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        suggestion: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self._init_context(suggestion=suggestion, details=details)
-
 
 class ContextualFileNotFoundError(_ContextualErrorMixin, FileNotFoundError):
     """FileNotFoundError carrying an actionable recovery suggestion."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        suggestion: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self._init_context(suggestion=suggestion, details=details)

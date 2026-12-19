@@ -5,7 +5,6 @@ This module provides functionality for working with tables in Word documents,
 including formatting borders, applying styles, and copying tables between documents.
 """
 
-import re
 from typing import Any
 
 from docx.document import Document
@@ -13,7 +12,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.table import Table, _Cell, _Row
 
-from word_mcp.core.styles import copy_run_formatting
+from word_mcp.core.styles import DEFAULT_SETTINGS, copy_run_formatting
 
 
 # Type aliases for better code readability
@@ -242,8 +241,6 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
         table: The table to apply shading to.
         shading: 2D list of color values (by row and column).
     """
-    HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")  # noqa: N806
-
     for i, row_colors in enumerate(shading):
         if i >= len(table.rows):
             break
@@ -252,8 +249,8 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
             if j >= len(table.rows[i].cells) or not color:
                 continue
 
-            cleaned_color = color.lstrip("#")
-            if not HEX_COLOR_RE.match(cleaned_color):
+            cleaned_color = DEFAULT_SETTINGS.parse_color_hex(color)
+            if cleaned_color is None:
                 continue
 
             try:

@@ -6,11 +6,8 @@ generating atomic document copies, and normalizing .docx extensions.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import shutil
-import tempfile
-from pathlib import Path
 from typing import Any
 
 from docx import Document
@@ -100,36 +97,40 @@ def create_document_copy(
     source_path: str, dest_path: str | None = None
 ) -> tuple[bool, str, str | None]:
     """Create a copy of a document atomically via sibling temp replacement."""
-    if not os.path.exists(source_path):
-        return False, f"Source document '{source_path}' does not exist.", None
+    from word_mcp.core.document_context import atomic_write_target
 
-    if not dest_path:
-        base, ext = os.path.splitext(source_path)
-        dest_path = f"{base}_copy{ext}"
+    normalized_source = ensure_docx_extension(source_path)
+    if not os.path.exists(normalized_source):
+        return False, f"Source document '{normalized_source}' does not exist.", None
 
-    target = Path(dest_path)
-    if not target.parent.exists():
-        return False, f"Parent directory '{target.parent}' does not exist.", None
+    if dest_path:
+        normalized_dest = ensure_docx_extension(dest_path)
+    else:
+        base, ext = os.path.splitext(normalized_source)
+        normalized_dest = f"{base}_copy{ext}"
 
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(target.parent),
-        prefix=f".{target.stem}.",
-        suffix=target.suffix or ".tmp",
-    )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
     try:
-        shutil.copy2(source_path, str(tmp_path))
-        os.replace(tmp_path, target)
-        return True, f"Document successfully copied to '{dest_path}'.", dest_path
+        with atomic_write_target(normalized_dest) as tmp_path:
+            shutil.copy2(normalized_source, str(tmp_path))
+        return (
+            True,
+            f"Document successfully copied to '{normalized_dest}'.",
+            normalized_dest,
+        )
     except (OSError, shutil.Error) as exc:
-        with contextlib.suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
         return False, f"Failed to copy document: {exc}", None
+
+
+def normalize_extension(filename: str, default_ext: str | None) -> str:
+    """Ensure a filename ends with ``default_ext`` (case-insensitive check)."""
+    if not default_ext or not filename.strip() or "\x00" in filename:
+        return filename
+    ext = default_ext if default_ext.startswith(".") else f".{default_ext}"
+    if not filename.lower().endswith(ext.lower()):
+        return f"{filename}{ext}"
+    return filename
 
 
 def ensure_docx_extension(filename: str) -> str:
     """Ensure a filename has a .docx extension (case-insensitive check)."""
-    if not filename.lower().endswith(".docx"):
-        return filename + ".docx"
-    return filename
+    return normalize_extension(filename, ".docx")

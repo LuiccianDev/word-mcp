@@ -19,6 +19,8 @@ from docx.shared import Length, Pt, RGBColor
 
 logger = logging.getLogger(__name__)
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
 
 class StyleType(str, Enum):
     """Supported style types for document elements."""
@@ -78,22 +80,41 @@ class StyleSettings:
         """Get the font size for a specific heading level."""
         return self.heading_sizes.get(level, self.heading_sizes.get(3, Pt(12)))
 
+    def _parse_rgb(self, value: Any) -> Optional[tuple[RGBColor, str]]:
+        """Resolve a color value to ``(RGBColor, label)`` or ``None`` if invalid."""
+        if isinstance(value, RGBColor):
+            return value, str(value)
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                return None
+            color_lower = cleaned.lower()
+            if color_lower in self.colors:
+                return self.colors[color_lower], color_lower
+            hex_candidate = cleaned.lstrip("#")
+            if len(hex_candidate) == 6 and all(
+                ch in _HEX_DIGITS for ch in hex_candidate
+            ):
+                return RGBColor.from_string(hex_candidate), value
+        return None
+
+    def resolve_color(self, value: Any) -> tuple[RGBColor, str]:
+        """Resolve a color value to ``(RGBColor, descriptive_label)`` with default fallback."""
+        parsed = self._parse_rgb(value)
+        if parsed is not None:
+            return parsed
+        return self.default_color, "default (black)"
+
     def parse_color(self, value: Any) -> RGBColor:
         """Parse color value to RGBColor using the defined color map."""
-        if value is None:
-            return self.default_color
-        if isinstance(value, RGBColor):
-            return value
-        if isinstance(value, str):
-            color_lower = value.lower()
-            if color_lower in self.colors:
-                return self.colors[color_lower]
-            try:
-                # Attempt to parse from hex string or similar
-                return RGBColor.from_string(value.lstrip("#"))
-            except (ValueError, AttributeError):
-                pass
-        return self.default_color
+        return self.resolve_color(value)[0]
+
+    def parse_color_hex(self, value: Any) -> Optional[str]:
+        """Resolve a color value to a 6-digit uppercase OOXML hex string without ``#``."""
+        parsed = self._parse_rgb(value)
+        if parsed is None:
+            return None
+        return str(parsed[0])
 
 
 # Global default settings
@@ -125,18 +146,47 @@ class FontProperties:
         self.color = settings.parse_color(color)
 
 
+def apply_run_formatting(
+    target_run: Any,
+    *,
+    bold: Optional[bool] = None,
+    italic: Optional[bool] = None,
+    underline: Optional[bool] = None,
+    font_name: Optional[str] = None,
+    font_size: Optional[Any] = None,
+    color_rgb: Optional[RGBColor] = None,
+) -> None:
+    """Apply non-None character formatting attributes to a target run."""
+    if bold is not None:
+        target_run.bold = bold
+    if italic is not None:
+        target_run.italic = italic
+    if underline is not None:
+        target_run.underline = underline
+    if font_name is not None:
+        target_run.font.name = font_name
+    if font_size is not None:
+        target_run.font.size = font_size
+    if color_rgb is not None:
+        target_run.font.color.rgb = color_rgb
+
+
 def copy_run_formatting(source_run: Any, target_run: Any) -> None:
     """Copy basic character formatting from source_run to target_run."""
-    target_run.bold = source_run.bold
-    target_run.italic = source_run.italic
-    target_run.underline = source_run.underline
-    if source_run.font:
-        if source_run.font.name:
-            target_run.font.name = source_run.font.name
-        if source_run.font.size:
-            target_run.font.size = source_run.font.size
-        if source_run.font.color and source_run.font.color.rgb:
-            target_run.font.color.rgb = source_run.font.color.rgb
+    source_font = source_run.font
+    apply_run_formatting(
+        target_run,
+        bold=source_run.bold,
+        italic=source_run.italic,
+        underline=source_run.underline,
+        font_name=source_font.name if source_font and source_font.name else None,
+        font_size=source_font.size if source_font and source_font.size else None,
+        color_rgb=(
+            source_font.color.rgb
+            if source_font and source_font.color and source_font.color.rgb
+            else None
+        ),
+    )
 
 
 class ParagraphProperties:
