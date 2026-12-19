@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Switched OOXML password verification in `core_verify_document_protection` and `core_unprotect_document` to header-only `load_key(..., verify_password=True)` validation, and streamed encryption/decryption directly to the `atomic_write_target` temporary file without intermediate `io.BytesIO` copies.
 
 ### Removed
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.

@@ -5,7 +5,6 @@ Document protection functionality for Word Document Server.
 import datetime
 import hashlib
 import hmac
-import io
 import json
 import logging
 import os
@@ -158,18 +157,16 @@ def _encrypt_docx_file(
     import msoffcrypto
 
     try:
-        with open(doc_path, "rb") as f:
-            office_file = msoffcrypto.OfficeFile(f)
-            if reject_if_encrypted and office_file.is_encrypted():
-                raise DocumentProcessingError(
-                    "Document is already encrypted.",
-                    suggestion="Unprotect the document before applying new password encryption.",
-                )
-            encrypted_io = io.BytesIO()
-            office_file.encrypt(password=password, outfile=encrypted_io)
-
         with atomic_write_target(doc_path) as tmp_path:
-            tmp_path.write_bytes(encrypted_io.getvalue())
+            with open(doc_path, "rb") as f:
+                office_file = msoffcrypto.OfficeFile(f)
+                if reject_if_encrypted and office_file.is_encrypted():
+                    raise DocumentProcessingError(
+                        "Document is already encrypted.",
+                        suggestion="Unprotect the document before applying new password encryption.",
+                    )
+                with open(tmp_path, "wb") as out_f:
+                    office_file.encrypt(password=password, outfile=out_f)
     except (
         SecurityError,
         DocumentProcessingError,
@@ -253,19 +250,17 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
     import msoffcrypto
 
     try:
-        with open(filename, "rb") as f:
-            office_file = msoffcrypto.OfficeFile(f)
-            if not office_file.is_encrypted():
-                raise DocumentProcessingError(
-                    "Document is not encrypted.",
-                    suggestion="No password decryption is needed for this document.",
-                )
-            office_file.load_key(password=password)
-            decrypted_io = io.BytesIO()
-            office_file.decrypt(outfile=decrypted_io)
-
         with atomic_write_target(filename) as tmp_path:
-            tmp_path.write_bytes(decrypted_io.getvalue())
+            with open(filename, "rb") as f:
+                office_file = msoffcrypto.OfficeFile(f)
+                if not office_file.is_encrypted():
+                    raise DocumentProcessingError(
+                        "Document is not encrypted.",
+                        suggestion="No password decryption is needed for this document.",
+                    )
+                office_file.load_key(password=password, verify_password=True)
+                with open(tmp_path, "wb") as out_f:
+                    office_file.decrypt(outfile=out_f)
 
         return {"status": "success", "message": "Document decrypted successfully."}
     except msoffcrypto.exceptions.InvalidKeyError as exc:
@@ -308,8 +303,9 @@ def core_verify_document_protection(
                         if not password:
                             return False, "Incorrect password"
                         try:
-                            office_file.load_key(password=password)
-                            office_file.decrypt(outfile=io.BytesIO())
+                            office_file.load_key(
+                                password=password, verify_password=True
+                            )
                             return (
                                 True,
                                 "Document is password-encrypted and password verified",
