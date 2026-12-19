@@ -71,10 +71,14 @@ class TestExceptionTool:
         assert error_info["recoverable"] is True
 
     def test_get_error_info_unknown_exception(self):
-        """Test get_error_info with unknown exception."""
-        error_info = ExceptionTool.get_error_info(RuntimeError("unknown"))
+        """Test get_error_info with unknown exception returns sanitized fallback message."""
+        error_info = ExceptionTool.get_error_info(
+            RuntimeError("sensitive internal trace")
+        )
         assert error_info["error_type"] == "unknown"
         assert error_info["recoverable"] is True
+        assert error_info["message"] == ExceptionTool.UNKNOWN_ERROR_MESSAGE
+        assert "sensitive internal trace" not in error_info["message"]
 
     def test_to_operation_error(self):
         """Test conversion of exception to OperationError."""
@@ -107,9 +111,14 @@ class TestExceptionTool:
         assert "read" in result["message"]
 
     def test_handle_error_without_context(self):
-        """Test handle_error without optional context."""
-        result = ExceptionTool.handle_error(Exception("test error"))
-        assert result["message"] == "test error"
+        """Test handle_error without optional context returns safe fallback for unmapped Exception."""
+        result = ExceptionTool.handle_error(Exception("sensitive test error"))
+        assert result["error_type"] == "unknown"
+        assert result["message"] == ExceptionTool.UNKNOWN_ERROR_MESSAGE
+        assert "sensitive test error" not in result["message"]
+        assert result["suggestion"] is not None
+        assert "retry" in result["suggestion"].lower()
+        assert "stderr" in result["suggestion"].lower()
 
     def test_get_suggestion(self):
         """Test _get_suggestion returns appropriate suggestions."""
@@ -124,6 +133,12 @@ class TestExceptionTool:
         suggestion = ExceptionTool._get_suggestion("file_operation", Exception())
         assert suggestion is not None
         assert "permission" in suggestion.lower() or "file" in suggestion.lower()
+
+        unknown_suggestion = ExceptionTool._get_suggestion("unknown", Exception())
+        assert unknown_suggestion is not None
+        assert "retry" in unknown_suggestion.lower()
+        assert "stderr" in unknown_suggestion.lower()
+        assert "word_mcp_dev_mode" in unknown_suggestion.lower()
 
     def test_exception_mapping_coverage(self):
         """Test that all core exceptions are mapped."""

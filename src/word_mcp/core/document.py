@@ -36,6 +36,7 @@ MAX_FIND_TEXT_MATCHES = 100
 FIND_TEXT_CONTEXT_BEFORE = 40
 FIND_TEXT_CONTEXT_AFTER = 60
 MAX_READ_RANGE_CHARS = 50_000
+MAX_SUBPROCESS_STDERR_CHARS = 300
 
 
 def core_create_document(
@@ -168,6 +169,56 @@ def core_merge_documents(
     return target_filename
 
 
+def _decode_subprocess_stream(stream: str | bytes | None) -> str:
+    """Decode subprocess output stream into a trimmed string."""
+    if stream is None:
+        return ""
+    if isinstance(stream, bytes):
+        return stream.decode("utf-8", errors="replace").strip()
+    return stream.strip()
+
+
+def _summarize_pdf_subprocess_error(
+    exc: Exception, staging_dir: str | None = None
+) -> str:
+    """Build a sanitized summary for PDF conversion subprocess errors."""
+    if isinstance(exc, FileNotFoundError):
+        return "LibreOffice executable not found"
+
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"LibreOffice conversion timed out after {exc.timeout}s"
+
+    if isinstance(exc, subprocess.CalledProcessError):
+        detail = _decode_subprocess_stream(exc.stderr) or _decode_subprocess_stream(
+            exc.stdout
+        )
+        if detail and staging_dir:
+            candidates = {
+                staging_dir,
+                os.path.normpath(staging_dir),
+                os.path.realpath(staging_dir),
+            }
+            for path_candidate in sorted(candidates, key=len, reverse=True):
+                if path_candidate:
+                    detail = detail.replace(path_candidate, "[staging]")
+        detail = " ".join(detail.split())
+        if len(detail) > MAX_SUBPROCESS_STDERR_CHARS:
+            detail = detail[: MAX_SUBPROCESS_STDERR_CHARS - 3].rstrip() + "..."
+        if detail:
+            return f"LibreOffice exited with code {exc.returncode}: {detail}"
+        return f"LibreOffice exited with code {exc.returncode}"
+
+    if isinstance(exc, subprocess.SubprocessError):
+        if (
+            str(exc)
+            == "LibreOffice exited cleanly without producing a PDF output file."
+        ):
+            return "LibreOffice exited cleanly without producing a PDF output file."
+        return "LibreOffice subprocess failed"
+
+    return "LibreOffice conversion failed"
+
+
 def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> str:
     """Convert a Word document to PDF format."""
     filename = os.path.abspath(filename)
@@ -198,7 +249,7 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
             ) from exc
         except Exception as exc:
             raise DocumentProcessingError(
-                f"PDF conversion failed: {exc}",
+                "PDF conversion failed using docx2pdf.",
                 suggestion="Verify Microsoft Word is available and the document is not locked.",
             ) from exc
 
@@ -209,12 +260,14 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
             else ["soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice"]
         )
 
-        last_error: Exception | None = None
+        last_error_summary: str | None = None
         for cmd_name in lo_commands:
+            current_staging_dir: str | None = None
             try:
                 with tempfile.TemporaryDirectory(
                     dir=output_dir, prefix=".word_mcp_pdf_"
                 ) as staging_dir:
+                    current_staging_dir = staging_dir
                     cmd = [
                         cmd_name,
                         "--headless",
@@ -240,9 +293,18 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                     os.replace(staged_pdf, output_filename)
                 return output_filename
             except (subprocess.SubprocessError, FileNotFoundError) as exc:
-                last_error = exc
+                summary = _summarize_pdf_subprocess_error(
+                    exc, staging_dir=current_staging_dir
+                )
+                if not (
+                    isinstance(exc, FileNotFoundError)
+                    and last_error_summary is not None
+                    and last_error_summary != "LibreOffice executable not found"
+                ):
+                    last_error_summary = summary
                 continue
 
+        detail = last_error_summary or "LibreOffice unavailable"
         try:
             from docx2pdf import convert
 
@@ -250,12 +312,12 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
             return output_filename
         except ImportError as exc:
             raise ConfigurationError(
-                f"PDF conversion requires LibreOffice or docx2pdf ({last_error}).",
+                f"PDF conversion requires LibreOffice or docx2pdf ({detail}).",
                 suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
             ) from exc
         except Exception as exc:
             raise DocumentProcessingError(
-                f"PDF conversion failed. LibreOffice error: {last_error}. Fallback error: {exc}",
+                f"PDF conversion failed. LibreOffice error: {detail}. Fallback converter failed.",
                 suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
             ) from exc
 

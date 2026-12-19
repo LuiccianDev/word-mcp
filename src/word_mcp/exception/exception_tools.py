@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 class ExceptionTool:
     """Single authoritative translator from exceptions into OperationError payloads."""
 
+    UNKNOWN_ERROR_MESSAGE = "An unexpected internal error occurred."
+
     # Specific subclasses must precede base classes (e.g. SecurityError before PermissionError before OSError).
     EXCEPTION_MAPPING: dict[type[Exception], dict[str, Any]] = {
         SecurityError: {
@@ -112,7 +114,7 @@ class ExceptionTool:
         return {
             "error_type": "unknown",
             "recoverable": True,
-            "message": str(exception),
+            "message": ExceptionTool.UNKNOWN_ERROR_MESSAGE,
         }
 
     @staticmethod
@@ -208,5 +210,9 @@ class ExceptionTool:
             "permission_denied": "Ensure you have the necessary permissions to access the file.",
             "style": "Verify the style name exists in the document template.",
             "configuration": "Check the application configuration settings.",
+            "unknown": (
+                "Retry the operation or inspect server stderr logs with "
+                "WORD_MCP_DEV_MODE=true for diagnostics."
+            ),
         }
         return suggestions.get(error_type)

@@ -178,9 +178,13 @@ def _encrypt_docx_file(
     ):
         raise
     except OSError as exc:
-        raise FileOperationError(f"Failed to encrypt document: {exc}") from exc
+        raise FileOperationError(
+            "Failed to encrypt document due to a file system error."
+        ) from exc
     except Exception as exc:
-        raise DocumentProcessingError(f"Failed to encrypt document: {exc}") from exc
+        raise DocumentProcessingError(
+            "Failed to encrypt document. Ensure it is a valid, unencrypted Word document (.docx)."
+        ) from exc
 
 
 def core_add_protection_info(
@@ -240,10 +244,10 @@ def core_protect_document(filename: str, password: str) -> dict[str, Any]:
     try:
         if metadata_path.exists() or metadata_path.is_symlink():
             os.remove(metadata_path)
-    except OSError as e:
+    except OSError as exc:
         raise FileOperationError(
-            f"Failed to remove stale protection metadata: {e}"
-        ) from e
+            "Failed to remove stale protection metadata due to a file system error."
+        ) from exc
 
     return {"status": "success", "message": "Document encrypted successfully."}
 
@@ -273,12 +277,21 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
             "Incorrect password.",
             suggestion="Verify the document password and try again.",
         ) from exc
-    except (DocumentProcessingError, FileOperationError, ValidationError):
+    except (
+        SecurityError,
+        DocumentProcessingError,
+        FileOperationError,
+        ValidationError,
+    ):
         raise
-    except OSError as e:
-        raise FileOperationError(f"Failed to decrypt document: {e}") from e
-    except Exception as e:
-        raise DocumentProcessingError(f"Failed to decrypt document: {e}") from e
+    except OSError as exc:
+        raise FileOperationError(
+            "Failed to decrypt document due to a file system error."
+        ) from exc
+    except Exception as exc:
+        raise DocumentProcessingError(
+            "Failed to decrypt document. Ensure the file is a valid encrypted Word document (.docx)."
+        ) from exc
 
 
 def core_verify_document_protection(
@@ -319,11 +332,11 @@ def core_verify_document_protection(
                     return True, "Document is protected with password protection"
         except msoffcrypto.exceptions.FileFormatError as exc:
             raise DocumentProcessingError(
-                f"File '{doc_path}' is not a valid Word document (.docx)."
+                "File is not a valid Word document (.docx)."
             ) from exc
         except OSError as exc:
             raise FileOperationError(
-                f"Cannot read document '{doc_path}': {exc}"
+                "Cannot read document due to a file system error."
             ) from exc
         return False, "Document is not protected"
 
@@ -345,8 +358,12 @@ def core_verify_document_protection(
 
     except SecurityError:
         raise
-    except (OSError, json.JSONDecodeError, DocumentProcessingError) as e:
-        return False, f"Error verifying protection: {str(e)}"
+    except json.JSONDecodeError:
+        return False, "Error verifying protection: protection metadata is malformed."
+    except OSError:
+        return False, "Error verifying protection: unable to read protection metadata."
+    except DocumentProcessingError:
+        return False, "Error verifying protection: invalid protection metadata."
 
 
 def core_is_section_editable(doc_path: str, section_name: str) -> bool:
@@ -460,14 +477,18 @@ def core_verify_signature(doc_path: str) -> tuple[bool, str]:
 
     except SecurityError:
         raise
-    except (
-        OSError,
-        json.JSONDecodeError,
-        KeyError,
-        DocumentProcessingError,
-        FileOperationError,
-    ) as e:
-        return False, f"Error verifying signature: {str(e)}"
+    except json.JSONDecodeError:
+        return False, "Error verifying signature: protection metadata is malformed."
+    except (OSError, FileOperationError):
+        return (
+            False,
+            "Error verifying signature: unable to read document or protection metadata.",
+        )
+    except (KeyError, DocumentProcessingError):
+        return (
+            False,
+            "Error verifying signature: invalid signature or document data.",
+        )
 
 
 def remove_protection_info(
@@ -476,8 +497,13 @@ def remove_protection_info(
     """Remove protection metadata and decrypt the document if encrypted."""
     try:
         metadata_path = _resolve_metadata_path(filename)
-    except (SecurityError, ValidationError) as exc:
-        return False, f"Error removing protection: {exc}"
+    except SecurityError:
+        return (
+            False,
+            "Error removing protection: access to protection metadata was denied.",
+        )
+    except ValidationError:
+        return False, "Error removing protection: invalid document path."
 
     if not metadata_path.exists():
         return False, "Document is not protected"
@@ -496,14 +522,20 @@ def remove_protection_info(
                 return False, "Incorrect password"
             try:
                 core_unprotect_document(filename, password)
-            except (
-                ValidationError,
-                DocumentProcessingError,
-                FileOperationError,
-            ) as exc:
-                return False, f"Failed to decrypt document: {exc}"
+            except ValidationError:
+                return False, "Incorrect password"
+            except FileOperationError:
+                return False, "Failed to decrypt document due to a file system error."
+            except DocumentProcessingError:
+                return False, "Failed to decrypt document."
 
         os.remove(metadata_path)
         return True, "Protection removed successfully"
-    except Exception as exc:
-        return False, f"Error removing protection: {exc}"
+    except json.JSONDecodeError:
+        return False, "Error removing protection: protection metadata is malformed."
+    except OSError:
+        return False, "Error removing protection: unable to update protection metadata."
+    except DocumentProcessingError:
+        return False, "Error removing protection: invalid protection metadata."
+    except Exception:
+        return False, "Error removing protection: an unexpected error occurred."

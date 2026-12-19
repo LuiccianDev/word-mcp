@@ -181,3 +181,128 @@ async def test_get_document_tables_metadata_and_paginated_rows(
 
     bad_idx = await document_tools.get_document_tables(str(doc_path), table_index=99)
     assert bad_idx["status"] == "error"
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_convert_to_pdf_sanitizes_libreoffice_called_process_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CalledProcessError keeps exit code and trimmed stderr while stripping staging_dir and cmd."""
+    import builtins
+    import subprocess
+    from unittest.mock import patch
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "report.docx"
+    Document().save(doc_path)
+    out_pdf = tmp_path / "report.pdf"
+
+    captured_staging_dirs: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> None:
+        outdir_idx = cmd.index("--outdir") + 1
+        staging_dir = cmd[outdir_idx]
+        captured_staging_dirs.append(staging_dir)
+        raise subprocess.CalledProcessError(
+            returncode=42,
+            cmd=cmd,
+            output="",
+            stderr=f"Error: cannot render {staging_dir}/report.pdf due to missing font\n",
+        )
+
+    real_import = builtins.__import__
+
+    def block_docx2pdf(name: str, *args: object, **kwargs: object) -> object:
+        if name == "docx2pdf":
+            raise ImportError("No module named 'docx2pdf'")
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("platform.system", return_value="Linux"),
+        patch("subprocess.run", side_effect=fake_run),
+        patch("builtins.__import__", side_effect=block_docx2pdf),
+    ):
+        res = await document_tools.convert_to_pdf(str(doc_path), str(out_pdf))
+
+    assert res["status"] == "error"
+    assert res["error_type"] == "configuration"
+    msg = res["message"]
+    assert "42" in msg
+    assert "missing font" in msg
+    assert "--headless" not in msg
+    assert "--outdir" not in msg
+    assert captured_staging_dirs
+    for sdir in captured_staging_dirs:
+        assert sdir not in msg
+
+
+def test_summarize_pdf_subprocess_error_edge_cases() -> None:
+    """Verify empty stderr fallback, long stderr truncation, and TimeoutExpired sanitization."""
+    import subprocess
+
+    from word_mcp.core.document import (
+        MAX_SUBPROCESS_STDERR_CHARS,
+        _summarize_pdf_subprocess_error,
+    )
+
+    empty_err = subprocess.CalledProcessError(
+        returncode=1,
+        cmd=["libreoffice", "--headless", "--outdir", "/tmp/secret_stage", "/a.docx"],
+        output="",
+        stderr="   \n  ",
+    )
+    empty_summary = _summarize_pdf_subprocess_error(
+        empty_err, staging_dir="/tmp/secret_stage"
+    )
+    assert empty_summary == "LibreOffice exited with code 1"
+    assert "/tmp/secret_stage" not in empty_summary
+    assert "--headless" not in empty_summary
+
+    long_err = subprocess.CalledProcessError(
+        returncode=2,
+        cmd=["libreoffice", "--headless"],
+        stderr="A" * 500,
+    )
+    long_summary = _summarize_pdf_subprocess_error(long_err)
+    assert long_summary.startswith("LibreOffice exited with code 2: ")
+    detail_part = long_summary.split(": ", 1)[1]
+    assert len(detail_part) <= MAX_SUBPROCESS_STDERR_CHARS
+    assert detail_part.endswith("...")
+
+    timeout_err = subprocess.TimeoutExpired(
+        cmd=["libreoffice", "--headless", "/tmp/secret_stage/doc.docx"],
+        timeout=60,
+    )
+    timeout_summary = _summarize_pdf_subprocess_error(
+        timeout_err, staging_dir="/tmp/secret_stage"
+    )
+    assert timeout_summary == "LibreOffice conversion timed out after 60s"
+    assert "/tmp/secret_stage" not in timeout_summary
+    assert "--headless" not in timeout_summary
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_convert_to_pdf_sanitizes_docx2pdf_fallback_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fallback docx2pdf failures do not leak raw exception strings."""
+    from unittest.mock import patch
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "fallback.docx"
+    Document().save(doc_path)
+    out_pdf = tmp_path / "fallback.pdf"
+
+    with (
+        patch("platform.system", return_value="Linux"),
+        patch("subprocess.run", side_effect=FileNotFoundError("no libreoffice")),
+        patch(
+            "docx2pdf.convert", side_effect=RuntimeError("raw COM secret 0x80004005")
+        ),
+    ):
+        res = await document_tools.convert_to_pdf(str(doc_path), str(out_pdf))
+
+    assert res["status"] == "error"
+    assert res["error_type"] == "document_processing"
+    assert "raw COM secret" not in res["message"]
+    assert "LibreOffice executable not found" in res["message"]
