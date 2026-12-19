@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed Clark notation border replacement (`qn()`), duplicate `<w:shd>` removal, and unique bookmark `w:id` generation, updated `server.py` `instructions` for active `WORD_MCP_TOOLS` mode, and replaced `" | Pág. "` with `" | Page "`.
 
 ### Changed
+- Aligned `manifest.json` (`tools` and `_meta.com.luicciandev.word_mcp.tool_sections`) with the default 9-tool `compound` surface and synchronized tool descriptions with the runtime server.
+- Registered `read_document_range`, `get_document_tables`, and `batch_edit_document` in `full` mode (43 tools total) for 100% functional parity with `compound` mode, and documented them in `docs/TOOLS.md` alongside an auto-synced compound tools table via `scripts/sync-tools-reference.py`.
+- Populated `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint=false` on 100% of tools in both `compound` (9/9) and `full` (43/43) modes, marking overwriting and irreversible operations with `destructiveHint=true`.
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
 

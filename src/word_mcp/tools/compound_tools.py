@@ -1,10 +1,10 @@
 """Compact (compound) tool registrations for Word MCP.
 
 When ``WORD_MCP_TOOLS=compound`` (the default),
-these 9 tools replace the 40 full/granular tools: the 3 high-efficiency
+these 9 tools replace the 43 full/granular tools: the 3 high-efficiency
 single-pass tools (``build_document``, ``create_from_markdown``,
 ``batch_add_content``) keep their full typed JSON schemas, while the remaining
-37 granular tools plus 3 compound-only actions (40 actions total) are
+40 granular tools (40 actions total) are
 consolidated into 6 action-dispatched domain tools
 (``word_document``, ``word_content``, ``word_format``, ``word_protection``,
 ``word_footnote``, ``word_property``).
@@ -406,14 +406,36 @@ _PROPERTY_ACTIONS: dict[str, _ToolFn] = {
     "set_page_layout": property_tools.set_page_layout,
 }
 
-_WRITE_ANNOTATIONS = ToolAnnotations(read_only_hint=False)
-_DESTRUCTIVE_ANNOTATIONS = ToolAnnotations(read_only_hint=False, destructive_hint=True)
+_WRITE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+_WRITE_IDEMPOTENT_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_DESTRUCTIVE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+_DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
 
 _GROUP_SPECS: tuple[CompoundGroupSpec, ...] = (
     CompoundGroupSpec(
         name="word_document",
         summary="Document lifecycle, inspection, search, merge, and PDF export.",
-        annotations=_WRITE_ANNOTATIONS,
+        annotations=_DESTRUCTIVE_ANNOTATIONS,
         actions=_DOCUMENT_ACTIONS,
     ),
     CompoundGroupSpec(
@@ -425,25 +447,25 @@ _GROUP_SPECS: tuple[CompoundGroupSpec, ...] = (
     CompoundGroupSpec(
         name="word_format",
         summary="Format text, tables, styles, headers, and footers.",
-        annotations=_WRITE_ANNOTATIONS,
+        annotations=_WRITE_IDEMPOTENT_ANNOTATIONS,
         actions=_FORMAT_ACTIONS,
     ),
     CompoundGroupSpec(
         name="word_protection",
         summary="Encrypt, unprotect, restrict editing, add signature marker, or verify.",
-        annotations=_WRITE_ANNOTATIONS,
+        annotations=_DESTRUCTIVE_ANNOTATIONS,
         actions=_PROTECTION_ACTIONS,
     ),
     CompoundGroupSpec(
         name="word_footnote",
         summary="Add footnotes/endnotes, convert footnotes, or style notes.",
-        annotations=_WRITE_ANNOTATIONS,
+        annotations=_DESTRUCTIVE_ANNOTATIONS,
         actions=_FOOTNOTE_ACTIONS,
     ),
     CompoundGroupSpec(
         name="word_property",
         summary="Read/update core document properties and page layout.",
-        annotations=_WRITE_ANNOTATIONS,
+        annotations=_WRITE_IDEMPOTENT_ANNOTATIONS,
         actions=_PROPERTY_ACTIONS,
     ),
 )
@@ -472,8 +494,12 @@ def _make_group_tool(spec: CompoundGroupSpec) -> _ToolFn:
 
 def register_compound_tools(mcp: FastMCP) -> None:
     """Register the 9-tool hybrid compound surface on the FastMCP server."""
-    mcp.tool(annotations=_WRITE_ANNOTATIONS)(batch_tools.build_document)
-    mcp.tool(annotations=_WRITE_ANNOTATIONS)(batch_tools.create_from_markdown)
+    mcp.tool(annotations=_DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS)(
+        batch_tools.build_document
+    )
+    mcp.tool(annotations=_DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS)(
+        batch_tools.create_from_markdown
+    )
     mcp.tool(annotations=_WRITE_ANNOTATIONS)(batch_tools.batch_add_content)
 
     for group_spec in _GROUP_SPECS:

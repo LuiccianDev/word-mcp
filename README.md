@@ -59,7 +59,7 @@ Add the server to `claude_desktop_config.json` and point `WORD_MCP_DIRS` to the 
 | Mode | Tools Exposed | Behavior |
 | :--- | :--- | :--- |
 | `compound` (default) | 9 tools | Exposes 3 single-pass builders plus 6 domain routers (`word_document` through `word_property`) with `action="help"` schema discovery. |
-| `full` / `granular` | 40 tools | Registers each atomic tool directly without a domain wrapper. |
+| `full` / `granular` | 43 tools | Registers each atomic tool directly without a domain wrapper. |
 
 ### Default Compound Catalog (`WORD_MCP_TOOLS=compound`)
 
@@ -105,7 +105,7 @@ Outline inspection (`get_document_outline`) extracts paragraph previews and tabl
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `WORD_MCP_DIRS` | `./documents` | Comma-separated allowed directories for reading, writing, listing, images, and PDF export across all path arguments (legacy fallback: `MCP_ALLOWED_DIRECTORIES`). |
-| `WORD_MCP_TOOLS` | `compound` | Tool surface mode: `compound` (9 tools) or `full` / `granular` (40 tools) (legacy fallback: `WORD_MCP_TOOL_MODE`). |
+| `WORD_MCP_TOOLS` | `compound` | Tool surface mode: `compound` (9 tools) or `full` / `granular` (43 tools) (legacy fallback: `WORD_MCP_TOOL_MODE`). |
 | `WORD_MCP_LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) written strictly to `stderr`. |
 | `WORD_MCP_DEV_MODE` | `false` | Set `true` to default logging to `DEBUG` and emit full tracebacks to `stderr`. |
 

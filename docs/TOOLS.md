@@ -4,10 +4,11 @@ This document provides a comprehensive reference for all tools available in the 
 
 > **Note:** Tool names are descriptive and do not use a namespace prefix (for example, `create_document`).
 >
-> **Compound Mode (Default):** By default (`WORD_MCP_TOOLS=compound`), the server exposes 9 tools (`build_document`, `create_from_markdown`, `batch_add_content`, `word_document`, `word_content`, `word_format`, `word_protection`, `word_footnote`, `word_property`) to minimize context overhead. Calling any of the 6 domain tools with `action="help"` returns full `required` and `optional` parameter schemas for all actions in that domain in a single call (or pass `params={"action": "<name>"}` to inspect one action), and `file_path` is automatically normalized to `filename`. Set `WORD_MCP_TOOLS=full` (or `granular`) to register all 40 individual tools below. Context-efficient compound actions include `word_document` (`read_range`, `get_tables`) and `word_content` (`batch_edit`).
+> **Compound Mode (Default):** By default (`WORD_MCP_TOOLS=compound`), the server exposes 9 tools (`build_document`, `create_from_markdown`, `batch_add_content`, `word_document`, `word_content`, `word_format`, `word_protection`, `word_footnote`, `word_property`) to minimize context overhead. Calling any of the 6 domain tools with `action="help"` returns full `required` and `optional` parameter schemas for all actions in that domain in a single call (or pass `params={"action": "<name>"}` to inspect one action), and `file_path` is automatically normalized to `filename`. Set `WORD_MCP_TOOLS=full` (or `granular`) to register all 43 individual tools below. Context-efficient actions include `read_document_range` (`word_document.read_range`), `get_document_tables` (`word_document.get_tables`), and `batch_edit_document` (`word_content.batch_edit`).
 
 ## Table of Contents
 
+- [Compound Mode Reference (Default — 9 Tools)](#compound-mode-reference-default--9-tools)
 - [Single-Pass & Batch Tools (Recommended)](#single-pass--batch-tools-recommended)
 - [Document Tools](#document-tools)
 - [Content Tools](#content-tools)
@@ -18,6 +19,26 @@ This document provides a comprehensive reference for all tools available in the 
 - [Header & Footer](#header--footer)
 - [Hyperlinks & Bookmarks](#hyperlinks--bookmarks)
 - [Property & Layout Tools](#property--layout-tools)
+
+---
+
+## Compound Mode Reference (Default — 9 Tools)
+
+In default `compound` mode, the 3 single-pass builders keep their direct typed schemas and the remaining 40 granular tools are dispatched via 6 domain tools (`action` + `params` dict).
+
+<!-- BEGIN COMPOUND_TOOLS_TABLE -->
+| Tool | Type | Dispatched Actions (40 total) |
+| --- | --- | --- |
+| `build_document` | Direct single-pass tool | Direct schema (`build_document`) |
+| `create_from_markdown` | Direct single-pass tool | Direct schema (`create_from_markdown`) |
+| `batch_add_content` | Direct single-pass tool | Direct schema (`batch_add_content`) |
+| `word_document` | Domain dispatcher (12 actions) | `create` -> `create_document`, `copy` -> `copy_document`, `info` -> `get_document_info`, `text` -> `get_document_text`, `outline` -> `get_document_outline`, `list` -> `list_available_documents`, `merge` -> `merge_documents`, `paragraph_text` -> `get_paragraph_text_from_document`, `find_text` -> `find_text_in_document`, `to_pdf` -> `convert_to_pdf`, `read_range` -> `read_document_range`, `get_tables` -> `get_document_tables` |
+| `word_content` | Domain dispatcher (11 actions) | `add_heading`, `add_paragraph`, `add_picture`, `add_table`, `add_page_break`, `delete_paragraph`, `search_and_replace`, `add_toc` -> `add_table_of_contents`, `add_hyperlink`, `add_bookmark`, `batch_edit` -> `batch_edit_document` |
+| `word_format` | Domain dispatcher (5 actions) | `format_text`, `create_style` -> `create_custom_style`, `format_table`, `add_header`, `add_footer` |
+| `word_protection` | Domain dispatcher (5 actions) | `protect` -> `protect_document`, `unprotect` -> `unprotect_document`, `restrict_editing` -> `add_restricted_editing`, `add_signature` -> `add_digital_signature`, `verify` -> `verify_document` |
+| `word_footnote` | Domain dispatcher (4 actions) | `add_footnote` -> `add_footnote_to_document`, `add_endnote` -> `add_endnote_to_document`, `convert_to_endnotes` -> `convert_footnotes_to_endnotes_in_document`, `customize_style` -> `customize_footnote_style` |
+| `word_property` | Domain dispatcher (3 actions) | `get_properties` -> `get_core_properties`, `set_properties` -> `set_core_properties`, `set_page_layout` |
+<!-- END COMPOUND_TOOLS_TABLE -->
 
 ---
 
@@ -422,6 +443,29 @@ Search for text and replace all occurrences in a Word document.
 
 ---
 
+### `batch_edit_document`
+
+```python
+batch_edit_document(filename: str, operations: list[dict[str, typing.Any]]) -> dict[str, typing.Any]
+```
+
+Apply multiple content edit operations sequentially and atomically in a single document pass.
+
+**Parameters:**
+
+- `filename` (str): Path to the Word document
+- `operations` (list of dict): Non-empty list of edit operations executed in order against live `doc.paragraphs` indices:
+  - `{"op": "replace_text", "old_text": str, "new_text": str}` (non-empty `old_text`)
+  - `{"op": "replace_paragraph", "paragraph_index": int, "text": str}`
+  - `{"op": "delete_paragraph", "paragraph_index": int}`
+  - `{"op": "insert_after_paragraph", "paragraph_index": int, "text": str, "style": str (optional)}`
+
+**Returns:**
+
+- dict: Returns `{"status", "filename", "message", "applied_count", "operations"}`, where each entry in `operations` summarizes the executed `op` along with its `replacements` count or `paragraph_index`.
+
+---
+
 ## Format Tools
 
 ### `format_text`
@@ -718,6 +762,50 @@ Search for text in a Word document and return matching locations.
 **Returns:**
 
 - dict: Returns `{"status", "search_results": {"query", "match_case", "whole_word", "occurrences", "total_count", "truncated"}}` with `search_results`. Up to 100 occurrences are returned (`truncated` is `True` when `total_count > 100`); each occurrence has `location`, `position`, `match`, and a match-centered `context` snippet (`40` chars before, `60` chars after).
+
+---
+
+### `read_document_range`
+
+```python
+read_document_range(filename: str, start_index: int = 0, end_index: int | None = None, section_heading: str | None = None, max_chars: int = 4000) -> dict[str, typing.Any]
+```
+
+Read a context-bounded range of paragraphs by index or heading section without loading the entire document into context.
+
+**Parameters:**
+
+- `filename` (str): Path to the Word document
+- `start_index` (int, optional): Starting 0-based paragraph index (default: `0`)
+- `end_index` (int, optional): Inclusive ending 0-based paragraph index (default: `None`, reads to end of document or section)
+- `section_heading` (str, optional): Case-insensitive heading title to bound the slice to a specific section (default: `None`)
+- `max_chars` (int, optional): Character budget for returned paragraphs, capped at `50000` (default: `4000`)
+
+**Returns:**
+
+- dict: Returns `{"status", "filename", "paragraphs", "total_paragraphs", "returned_count", "truncated", "next_index"}` (plus `"section_found"` when `section_heading` is provided). Each item in `paragraphs` has `index`, `text`, and `style`.
+
+---
+
+### `get_document_tables`
+
+```python
+get_document_tables(filename: str, table_index: int | None = None, include_rows: bool = False, row_offset: int = 0, row_limit: int = 20) -> dict[str, typing.Any]
+```
+
+Inspect table metadata and optionally paginate table rows without flooding context.
+
+**Parameters:**
+
+- `filename` (str): Path to the Word document
+- `table_index` (int, optional): 0-based index of a specific table to inspect (default: `None`, inspects all tables)
+- `include_rows` (bool, optional): If `True`, include paginated row cell data for each returned table (default: `False`)
+- `row_offset` (int, optional): Starting 0-based row offset when `include_rows=True` (default: `0`)
+- `row_limit` (int, optional): Maximum rows returned per table when `include_rows=True`, capped at `200` (default: `20`; multi-table bulk reads share a 200-row total cap and cells are capped at 500 characters)
+
+**Returns:**
+
+- dict: Returns `{"status", "filename", "total_tables", "tables"}`. Each table entry includes `table_index`, `row_count`, `col_count`, and `headers` (plus `rows`, `row_offset`, `truncated` when `include_rows=True`, and `cells_truncated` if any cell was clipped).
 
 ---
 

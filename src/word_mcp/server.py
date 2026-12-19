@@ -30,9 +30,10 @@ def create_server() -> FastMCP:
         )
     else:
         tool_naming_section = (
-            "Mode: `full` (40 unprefixed tools, registered once each). "
+            "Mode: `full` (43 unprefixed tools, registered once each). "
             "Prefer `build_document`, `create_from_markdown`, and `batch_add_content`; "
-            "for large documents inspect with `get_document_outline` and "
+            "for large documents inspect with `get_document_outline`, "
+            "`read_document_range`, `get_document_tables`, and "
             "`find_text_in_document` before calling `get_document_text`."
         )
 
