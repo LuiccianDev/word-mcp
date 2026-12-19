@@ -312,6 +312,107 @@ Texto después del salto de página.
         para_texts = [p.text for p in doc.paragraphs]
         self.assertIn("Plain quote stays a paragraph.", para_texts)
 
+    async def test_create_from_markdown_orientation_landscape_and_portrait(
+        self,
+    ) -> None:
+        """Test orientation='landscape' and orientation='portrait' in create_from_markdown."""
+        from docx.enum.section import WD_ORIENT
+
+        md = "# Landscape Report\n\n| Col A | Col B |\n|---|---|\n| 1 | 2 |\n"
+        result = await batch_tools.create_from_markdown(
+            filename=self.doc_path,
+            markdown_content=md,
+            orientation="landscape",
+            margins={"top": 2.0, "bottom": 2.0, "left": 2.5, "right": 2.5},
+        )
+        self.assertEqual(result["status"], "success")
+
+        doc = Document(self.doc_path)
+        section = doc.sections[0]
+        self.assertEqual(section.orientation, WD_ORIENT.LANDSCAPE)
+        self.assertGreater(section.page_width, section.page_height)
+
+        portrait_path = str(Path(self.temp_dir.name) / "portrait_doc.docx")
+        res_portrait = await batch_tools.create_from_markdown(
+            filename=portrait_path,
+            markdown_content=md,
+            orientation="portrait",
+        )
+        self.assertEqual(res_portrait["status"], "success")
+
+        portrait_doc = Document(portrait_path)
+        p_section = portrait_doc.sections[0]
+        self.assertEqual(p_section.orientation, WD_ORIENT.PORTRAIT)
+        self.assertGreater(p_section.page_height, p_section.page_width)
+
+    async def test_create_from_markdown_rejects_invalid_orientation(self) -> None:
+        """Test create_from_markdown rejects unsupported orientation values."""
+        result = await batch_tools.create_from_markdown(
+            filename=self.doc_path,
+            markdown_content="# Invalid Orientation\n",
+            orientation="diagonal",
+        )
+        self.assertEqual(result["status"], "error")
+        self.assertIn("portrait", result["message"].lower())
+
+    def test_core_create_from_markdown_orientation_and_settings(self) -> None:
+        """Test core_create_from_markdown applies orientation via kwargs and DocumentSettings."""
+        from docx.enum.section import WD_ORIENT
+
+        from word_mcp.core.batch import DocumentSettings, core_create_from_markdown
+
+        doc_kw = Document()
+        core_create_from_markdown(
+            doc_kw,
+            "# Heading\n",
+            orientation="landscape",
+        )
+        self.assertEqual(doc_kw.sections[0].orientation, WD_ORIENT.LANDSCAPE)
+        self.assertGreater(
+            doc_kw.sections[0].page_width, doc_kw.sections[0].page_height
+        )
+
+        doc_ds = Document()
+        core_create_from_markdown(
+            doc_ds,
+            "# Heading\n",
+            settings=DocumentSettings(orientation="landscape", page_size="a4"),
+        )
+        self.assertEqual(doc_ds.sections[0].orientation, WD_ORIENT.LANDSCAPE)
+        self.assertAlmostEqual(doc_ds.sections[0].page_width.cm, 29.7, places=1)
+        self.assertAlmostEqual(doc_ds.sections[0].page_height.cm, 21.0, places=1)
+
+    def test_element_handlers_dispatch_and_unknown_table_style_warning(self) -> None:
+        """Test ELEMENT_HANDLERS registry coverage, unknown type error, and table style KeyError logging."""
+        from word_mcp.core.batch import (
+            ELEMENT_HANDLERS,
+            SUPPORTED_ELEMENT_TYPES,
+            render_element,
+        )
+
+        for elem_type in SUPPORTED_ELEMENT_TYPES:
+            self.assertIn(elem_type, ELEMENT_HANDLERS)
+
+        doc = Document()
+        with self.assertRaisesRegex(ValueError, "Unknown element type 'nonexistent'"):
+            render_element(doc, {"type": "nonexistent"})
+
+        with self.assertLogs("word_mcp.core.batch", level="WARNING") as cm:
+            rendered = render_element(
+                doc,
+                {
+                    "type": "table",
+                    "headers": ["A"],
+                    "rows": [["1"]],
+                    "style": "Nonexistent Table Style",
+                },
+            )
+        self.assertEqual(rendered, "table")
+        self.assertTrue(
+            any("Nonexistent Table Style" in msg for msg in cm.output),
+            f"Expected warning about unknown table style, got: {cm.output}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -70,7 +70,7 @@ Build a complete, professionally styled Word document in a single tool call with
 ### `create_from_markdown`
 
 ```python
-create_from_markdown(markdown_content: str, filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: str | None = None) -> dict[str, typing.Any]
+create_from_markdown(markdown_content: str, filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, orientation: str | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: str | None = None) -> dict[str, typing.Any]
 ```
 
 Quickly draft and format a Word document from structured markdown text in a single pass.
@@ -89,10 +89,10 @@ Quickly draft and format a Word document from structured markdown text in a sing
 - `line_spacing` (float, optional): Line spacing multiplier.
 - `space_after` (float, optional): Space after paragraphs in points.
 - `margins` (dict, optional): Custom margins `{"top": float, "bottom": float, "left": float, "right": float}` in centimeters.
+- `orientation` (str, optional): Page orientation (`"portrait"` or `"landscape"`).
 - `header_text` (str, optional): Running header text.
 - `footer_text` (str, optional): Running footer text.
 - `page_numbers` (bool, optional): If `True`, injects dynamic page numbers. Default: `False`.
-*(Note: It has no `orientation` parameter).*
 
 **Returns:**
 - `BuildDocumentResult`: Structured generation summary.
