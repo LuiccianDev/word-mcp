@@ -7,6 +7,7 @@ across all MCP tools, including error mapping and canonical OperationError build
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from typing import Any
 
@@ -24,6 +25,23 @@ from .exception_core import (
 
 
 logger = logging.getLogger(__name__)
+
+_MAX_LOG_MESSAGE_LENGTH = 500
+_SENSITIVE_KV_RE = re.compile(
+    r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|authorization|credential|private[_-]?key)"
+    r"(\s*[:=]\s*)"
+    r"(?:'[^']*'|\"[^\"]*\"|[^\s,;)(\]]+)"
+)
+_CONTROL_WS_RE = re.compile(r"[\r\n\t\x00-\x1f\x7f]+")
+
+
+def _sanitize_log_text(text: str, *, max_length: int = _MAX_LOG_MESSAGE_LENGTH) -> str:
+    """Redact sensitive key-value secrets, collapse control whitespace, and bound length."""
+    sanitized = _SENSITIVE_KV_RE.sub(r"\1\2[REDACTED]", text)
+    sanitized = _CONTROL_WS_RE.sub(" ", sanitized).strip()
+    if len(sanitized) > max_length:
+        return f"{sanitized[:max_length]}...[truncated]"
+    return sanitized
 
 
 class ExceptionTool:
@@ -111,7 +129,7 @@ class ExceptionTool:
 
         return {
             "error_type": "unknown",
-            "recoverable": True,
+            "recoverable": False,
             "message": str(exception),
         }
 
@@ -181,13 +199,29 @@ class ExceptionTool:
 
         from ..utils.logging_config import is_dev_mode
 
-        if is_dev_mode():
-            exc_info: Exception | bool = (
+        error_type = op_error.error_type
+        sanitized_message = _sanitize_log_text(message)
+        sanitized_operation = (
+            _sanitize_log_text(operation) if operation else "unspecified"
+        )
+        include_exc_info = is_dev_mode() or error_type == "unknown"
+        exc_info: Exception | bool = (
+            (
                 exception
                 if exception.__traceback__ is not None
                 else sys.exc_info()[2] is not None
             )
-            logger.error("%s", message, exc_info=exc_info)
+            if include_exc_info
+            else False
+        )
+        logger.error(
+            "error_type=%s operation=%s recoverable=%s message=%s",
+            error_type,
+            sanitized_operation,
+            op_error.recoverable,
+            sanitized_message,
+            exc_info=exc_info,
+        )
 
         final_error = op_error.model_copy(update={"message": message})
         exclude = {"details"} if final_error.details is None else set()
@@ -208,5 +242,9 @@ class ExceptionTool:
             "permission_denied": "Ensure you have the necessary permissions to access the file.",
             "style": "Verify the style name exists in the document template.",
             "configuration": "Check the application configuration settings.",
+            "unknown": (
+                "An unexpected internal error occurred. Inspect the server stderr logs "
+                "for details instead of retrying automatically."
+            ),
         }
         return suggestions.get(error_type)

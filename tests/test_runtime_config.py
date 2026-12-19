@@ -99,6 +99,89 @@ class TestRuntimeConfig(unittest.TestCase):
         self.assertIn("Traceback (most recent call last):", output)
         self.assertIn("RuntimeError: boom", output)
 
+    def test_exception_tool_logs_structured_error_to_stderr_in_production_mode(
+        self,
+    ) -> None:
+        from word_mcp.exception.exception_tools import ExceptionTool
+        from word_mcp.utils.logging_config import configure_logging
+
+        os.environ["WORD_MCP_DEV_MODE"] = "false"
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            configure_logging()
+            res = ExceptionTool.handle_error(
+                ValueError("invalid paragraph index"),
+                filename="report.docx",
+                operation="add_paragraph",
+            )
+
+        output = stderr_buf.getvalue()
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertEqual(res["status"], "error")
+        self.assertEqual(res["error_type"], "validation")
+        self.assertIn("error_type=validation", output)
+        self.assertIn("operation=add_paragraph", output)
+        self.assertIn("recoverable=False", output)
+        self.assertIn("invalid paragraph index", output)
+        self.assertNotIn("Traceback (most recent call last):", output)
+
+    def test_exception_tool_logs_traceback_for_unknown_error_in_production_mode(
+        self,
+    ) -> None:
+        from word_mcp.exception.exception_tools import ExceptionTool
+        from word_mcp.utils.logging_config import configure_logging
+
+        os.environ["WORD_MCP_DEV_MODE"] = "false"
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            configure_logging()
+            try:
+                raise RuntimeError("unexpected internal crash")
+            except RuntimeError as exc:
+                res = ExceptionTool.handle_error(exc, operation="build_document")
+
+        output = stderr_buf.getvalue()
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertEqual(res["error_type"], "unknown")
+        self.assertIs(res["recoverable"], False)
+        self.assertTrue(res.get("suggestion"))
+        self.assertIn("error_type=unknown", output)
+        self.assertIn("operation=build_document", output)
+        self.assertIn("Traceback (most recent call last):", output)
+        self.assertIn("RuntimeError: unexpected internal crash", output)
+
+    def test_exception_tool_sanitizes_secrets_and_long_content_in_stderr(
+        self,
+    ) -> None:
+        from word_mcp.exception import ValidationError
+        from word_mcp.exception.exception_tools import ExceptionTool
+        from word_mcp.utils.logging_config import configure_logging
+
+        os.environ["WORD_MCP_DEV_MODE"] = "false"
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        long_secret_msg = (
+            "Failed auth password=SuperSecret99! token='tok_xyz_123'\n"
+            + "SENSITIVE_BODY " * 60
+        )
+        with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            configure_logging()
+            ExceptionTool.handle_error(
+                ValidationError(long_secret_msg),
+                operation="unprotect_document",
+            )
+
+        output = stderr_buf.getvalue()
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertNotIn("SuperSecret99!", output)
+        self.assertNotIn("tok_xyz_123", output)
+        self.assertIn("password=[REDACTED]", output)
+        self.assertIn("token=[REDACTED]", output)
+        self.assertIn("...[truncated]", output)
+        self.assertEqual(len(output.strip().splitlines()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

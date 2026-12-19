@@ -7,6 +7,7 @@ tables, lists, and headings to be generated in a single pass.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -30,6 +31,9 @@ from word_mcp.core.presets import (
 )
 from word_mcp.core.tables import validate_table_dimensions
 from word_mcp.validation.document_validators import PathAccess, validate_path
+
+
+logger = logging.getLogger(__name__)
 
 
 MAX_BATCH_ELEMENTS = 5_000
@@ -407,8 +411,12 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
         try:
             table.style = style
-        except Exception:
-            pass
+        except (KeyError, ValueError) as exc:
+            logger.warning(
+                "Table style '%s' is unavailable; keeping default table style: %s",
+                style,
+                exc,
+            )
 
         current_row = 0
         if headers:
