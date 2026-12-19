@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Expanded boundary edge-case test coverage for `document_validators.py`, `security.py`, and `document_context.py`, and enabled `pytest-cov` branch coverage enforcement in `.github/workflows/ci.yml`.
 
 ### Removed
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.

@@ -61,7 +61,14 @@ jobs:
         run: uv run mypy src
 
       - name: Run test suite (pytest)
-        run: uv run pytest
+        run: >
+          uv run pytest
+          --cov=word_mcp.validation.document_validators
+          --cov=word_mcp.utils.security
+          --cov=word_mcp.core.document_context
+          --cov-branch
+          --cov-report=term-missing
+          --cov-fail-under=90
 
       - name: Build package
         run: uv build
