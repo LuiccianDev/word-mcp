@@ -59,14 +59,6 @@ class ExceptionTool:
             "error_type": "validation",
             "recoverable": False,
         },
-        IndexError: {
-            "error_type": "validation",
-            "recoverable": False,
-        },
-        KeyError: {
-            "error_type": "validation",
-            "recoverable": False,
-        },
         PackageNotFoundError: {
             "error_type": "document_processing",
             "recoverable": True,
@@ -78,10 +70,6 @@ class ExceptionTool:
         PermissionError: {
             "error_type": "permission_denied",
             "recoverable": False,
-        },
-        IOError: {
-            "error_type": "file_operation",
-            "recoverable": True,
         },
         OSError: {
             "error_type": "file_operation",

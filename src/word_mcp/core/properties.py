@@ -8,6 +8,8 @@ This module provides functionality for reading/writing core document properties
 from docx.document import Document
 from docx.enum.section import WD_ORIENTATION
 
+from word_mcp.exception import ValidationError
+
 
 def core_get_core_properties(doc: Document) -> dict[str, str | None]:
     """Get the core properties of the document.
@@ -75,14 +77,14 @@ def core_set_page_layout(
         page_size: 'letter', 'a4', 'legal', or 'a5'
 
     Raises:
-        IndexError: If the section index is out of bounds.
+        ValidationError: If the section index is out of bounds.
         ValueError: If orientation or page_size is not valid.
     """
     from word_mcp.core.presets import resolve_page_size
 
     sections = doc.sections
     if section_idx < 0 or section_idx >= len(sections):
-        raise IndexError(
+        raise ValidationError(
             f"Section index {section_idx} is out of bounds. Document has {len(sections)} sections."
         )
 

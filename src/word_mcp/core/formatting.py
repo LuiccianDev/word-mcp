@@ -11,6 +11,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from word_mcp.core.styles import DEFAULT_SETTINGS
+from word_mcp.exception import ValidationError
 
 
 def _resolve_color(color: str) -> tuple[RGBColor, str]:
@@ -60,7 +61,7 @@ def core_format_text(
 ) -> dict[str, Any]:
     """Format a specific range of text within a paragraph without dropping sibling styling."""
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} is out of range.")
+        raise ValidationError(f"Paragraph index {paragraph_index} is out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
     text = paragraph.text

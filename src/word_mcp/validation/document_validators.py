@@ -10,6 +10,7 @@ import functools
 import inspect
 import os
 import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -96,8 +97,8 @@ class PathRule:
 def _fast_check_ooxml_zip(path: Path) -> None:
     """Verify OOXML ZIP container structure and decompression bounds."""
     try:
-        # Open ZipFile directly instead of zipfile.is_zipfile so OS sharing/lock
-        # PermissionErrors surface as file_operation rather than looking corrupt.
+        # Open ZipFile directly instead of zipfile.is_zipfile so OS permission
+        # errors propagate directly and other I/O errors surface as file_operation.
         with zipfile.ZipFile(path, "r") as zf:
             infos = zf.infolist()
             if len(infos) > MAX_ZIP_ENTRIES:
@@ -126,7 +127,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
                             suggestion="The document appears to contain an abnormal compression ratio (potential ZIP bomb).",
                         )
             names = {info.filename for info in infos}
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError) as exc:
         raise DocumentProcessingError(
             f"File '{path}' is not a valid Word document (.docx).",
             suggestion=(
@@ -134,6 +135,8 @@ def _fast_check_ooxml_zip(path: Path) -> None:
                 "with a .docx extension. If encrypted, unprotect it first."
             ),
         ) from exc
+    except PermissionError:
+        raise
     except OSError as exc:
         raise FileOperationError(
             f"Could not open document '{path}': {exc}",
@@ -154,14 +157,19 @@ def _fast_check_ooxml_zip(path: Path) -> None:
 
 
 def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
-    """Check if a file is writeable or can be created in its parent directory."""
+    """Check if a file is writeable or can be created under an existing writeable ancestor."""
     try:
         path = Path(path_value).resolve()
-        parent = path.parent
-        if not parent.exists():
-            return False, f"Parent directory '{parent}' does not exist."
-        if not os.access(parent, os.W_OK):
-            return False, f"Parent directory '{parent}' is not writeable."
+        ancestor = path.parent
+        while not ancestor.exists():
+            next_ancestor = ancestor.parent
+            if next_ancestor == ancestor:
+                return False, f"Parent directory '{path.parent}' does not exist."
+            ancestor = next_ancestor
+        if not ancestor.is_dir():
+            return False, f"Parent path '{ancestor}' is not a directory."
+        if not os.access(ancestor, os.W_OK):
+            return False, f"Parent directory '{ancestor}' is not writeable."
         if path.exists() and not os.access(path, os.W_OK):
             return False, f"File '{path}' is not writeable."
         return True, ""
@@ -234,7 +242,6 @@ def validate_path(
                 suggestion=f"Provide a file path rather than a directory for '{param_name}'.",
                 details={"param": param_name},
             )
-        resolved.parent.mkdir(parents=True, exist_ok=True)
         if policy.require_writeable:
             _ensure_writeable(resolved)
         return resolved

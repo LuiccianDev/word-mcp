@@ -19,7 +19,7 @@ from word_mcp.core import (
     create_style,
 )
 from word_mcp.core.document_context import document_context
-from word_mcp.exception import DocumentProcessingError
+from word_mcp.exception import DocumentProcessingError, ValidationError
 from word_mcp.models.response_models import (
     StyleResult,
     TableFormatResult,
@@ -127,7 +127,7 @@ async def format_table(
 
     with document_context(filename, mode="write") as doc:
         if t_index < 0 or t_index >= len(doc.tables):
-            raise IndexError(
+            raise ValidationError(
                 f"Invalid table index {t_index}. Document has {len(doc.tables)} tables."
             )
 

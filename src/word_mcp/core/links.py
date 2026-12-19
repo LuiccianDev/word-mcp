@@ -13,6 +13,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.run import Run
 
+from word_mcp.exception import ValidationError
+
 
 ALLOWED_URL_SCHEMES: tuple[str, ...] = ("http", "https", "mailto")
 
@@ -46,7 +48,7 @@ def core_add_bookmark(doc: Document, paragraph_index: int, name: str) -> None:
         name: The name of the bookmark.
     """
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
+        raise ValidationError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
 
@@ -90,7 +92,7 @@ def core_add_hyperlink(
         bookmark: The internal bookmark name to link to.
     """
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
+        raise ValidationError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
 

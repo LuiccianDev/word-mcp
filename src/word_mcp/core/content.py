@@ -15,6 +15,7 @@ from docx.shared import Inches, Pt
 from docx.text.paragraph import Paragraph
 
 from word_mcp.core.styles import ensure_heading_style
+from word_mcp.exception import ValidationError
 
 
 def core_add_heading(doc: DocumentType, text: str, level: int = 1) -> dict[str, Any]:
@@ -35,11 +36,15 @@ def core_add_heading(doc: DocumentType, text: str, level: int = 1) -> dict[str, 
     except (KeyError, AttributeError):
         # Fallback for missing styles
         paragraph = doc.add_paragraph(text)
-        paragraph.style = doc.styles["Normal"]
-        run = paragraph.runs[0]
-        run.bold = True
-        font_sizes = {1: 16, 2: 14}
-        run.font.size = Pt(font_sizes.get(level, 12))
+        try:
+            paragraph.style = doc.styles["Normal"]
+        except (KeyError, AttributeError):
+            pass
+        if paragraph.runs:
+            run = paragraph.runs[0]
+            run.bold = True
+            font_sizes = {1: 16, 2: 14}
+            run.font.size = Pt(font_sizes.get(level, 12))
         return {"heading_text": text, "heading_level": level, "fallback_applied": True}
 
 
@@ -108,7 +113,7 @@ def core_delete_paragraph(doc: DocumentType, paragraph_index: int) -> None:
     """Delete a paragraph from a document."""
     total_paragraphs = len(doc.paragraphs)
     if paragraph_index < 0 or paragraph_index >= total_paragraphs:
-        raise IndexError(
+        raise ValidationError(
             f"Paragraph index {paragraph_index} is out of range (0-{total_paragraphs - 1})"
         )
 
@@ -308,7 +313,7 @@ def core_batch_edit(
         elif op_name == "replace_paragraph":
             p_idx = entry["paragraph_index"]
             if p_idx < 0 or p_idx >= len(doc.paragraphs):
-                raise IndexError(
+                raise ValidationError(
                     f"Paragraph index {p_idx} is out of range (0-{len(doc.paragraphs) - 1})"
                 )
             doc.paragraphs[p_idx].text = str(entry["text"])
@@ -321,7 +326,7 @@ def core_batch_edit(
             p_idx = entry["paragraph_index"]
             total = len(doc.paragraphs)
             if p_idx < 0 or p_idx >= total:
-                raise IndexError(
+                raise ValidationError(
                     f"Paragraph index {p_idx} is out of range (0-{total - 1})"
                 )
             target_para = doc.paragraphs[p_idx]

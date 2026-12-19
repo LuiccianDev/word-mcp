@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforced resource caps on table dimensions, batch elements, list nesting depth, and footnote `start_number`, and wired `font_name`/`font_size` in `customize_footnote_style`.
 - Preserved sibling run styling in `core_format_text`, supported cross-run and header/footer replacement with accurate counts in `core_find_and_replace_text`, and preserved multi-run formatting and interleaved table order in `core_merge_documents`.
 - Fixed Clark notation border replacement (`qn()`), duplicate `<w:shd>` removal, and unique bookmark `w:id` generation, updated `server.py` `instructions` for active `WORD_MCP_TOOLS` mode, and replaced `" | Pág. "` with `" | Page "`.
+- Made `validate_path` read-only by deferring parent directory creation to `atomic_write_target`, walked existing ancestors in `_check_file_writeable`, preserved `PermissionError` and corrupt ZIP error classifications in `_fast_check_ooxml_zip`, removed bare `KeyError`/`IndexError` and duplicate `IOError` from `ExceptionTool.EXCEPTION_MAPPING`, migrated explicit user-input index checks to `ValidationError`, and guarded missing style/run access in `core_add_heading` and `core_add_table`.
 
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.

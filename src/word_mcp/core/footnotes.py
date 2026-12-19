@@ -8,6 +8,8 @@ from typing import Any
 from docx.document import Document
 from docx.shared import Pt
 
+from word_mcp.exception import ValidationError
+
 
 MAX_FOOTNOTE_START_NUMBER = 10_000
 
@@ -24,7 +26,7 @@ def core_add_footnote(doc: Document, paragraph_index: int, text: str) -> dict[st
         dict: Details of the added footnote.
     """
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
+        raise ValidationError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
 
@@ -64,7 +66,7 @@ def core_add_endnote(doc: Document, paragraph_index: int, text: str) -> dict[str
         dict: Details of the added endnote.
     """
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
+        raise ValidationError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
 

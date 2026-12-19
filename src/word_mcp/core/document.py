@@ -28,7 +28,11 @@ from word_mcp.core.styles import (
     ensure_table_style,
 )
 from word_mcp.core.tables import copy_table
-from word_mcp.exception import ConfigurationError, DocumentProcessingError
+from word_mcp.exception import (
+    ConfigurationError,
+    DocumentProcessingError,
+    ValidationError,
+)
 from word_mcp.utils.document_utils import ensure_docx_extension
 
 
@@ -276,7 +280,7 @@ def core_get_paragraph_text(doc: DocumentType, paragraph_index: int) -> dict[str
         Dictionary with paragraph text and metadata.
     """
     if not 0 <= paragraph_index < len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
+        raise ValidationError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph: Paragraph = doc.paragraphs[paragraph_index]
 

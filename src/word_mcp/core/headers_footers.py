@@ -7,6 +7,8 @@ in document sections.
 
 from docx.document import Document
 
+from word_mcp.exception import ValidationError
+
 
 def core_set_section_header(
     doc: Document, text: str, section_idx: int = 0, is_primary: bool = True
@@ -20,11 +22,11 @@ def core_set_section_header(
         is_primary: Whether to modify the primary header. Currently only primary is supported via simple API.
 
     Raises:
-        IndexError: If the section index is out of bounds.
+        ValidationError: If the section index is out of bounds.
     """
     sections = doc.sections
     if section_idx < 0 or section_idx >= len(sections):
-        raise IndexError(
+        raise ValidationError(
             f"Section index {section_idx} is out of bounds. Document has {len(sections)} sections."
         )
 
@@ -56,11 +58,11 @@ def core_set_section_footer(
         is_primary: Whether to modify the primary footer.
 
     Raises:
-        IndexError: If the section index is out of bounds.
+        ValidationError: If the section index is out of bounds.
     """
     sections = doc.sections
     if section_idx < 0 or section_idx >= len(sections):
-        raise IndexError(
+        raise ValidationError(
             f"Section index {section_idx} is out of bounds. Document has {len(sections)} sections."
         )
 

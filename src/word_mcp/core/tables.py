@@ -14,6 +14,7 @@ from docx.oxml.ns import nsdecls, qn
 from docx.table import Table, _Cell, _Row
 
 from word_mcp.core.styles import copy_run_formatting
+from word_mcp.exception import ValidationError
 
 
 # Type aliases for better code readability
@@ -180,7 +181,10 @@ def core_add_table(
     validate_table_dimensions(rows, cols)
 
     table: Table = doc.add_table(rows=rows, cols=cols)
-    table.style = "Table Grid"
+    try:
+        table.style = "Table Grid"
+    except KeyError:
+        pass
 
     if data:
         for i, row_data in enumerate(data):
@@ -407,7 +411,7 @@ def core_get_tables(
 
     if table_index is not None:
         if table_index < 0 or table_index >= total_tables:
-            raise IndexError(
+            raise ValidationError(
                 f"Table index {table_index} is out of range (0-{total_tables - 1})"
                 if total_tables > 0
                 else "Document contains no tables"

@@ -794,3 +794,153 @@ def test_token_efficiency_bounds_for_search_read_and_tables(
     total_returned_rows = sum(len(t["rows"]) for t in tables_res["tables"])
     assert total_returned_rows == MAX_BULK_TABLE_ROWS_TOTAL
     assert tables_res["tables"][-1]["truncated"] is True
+
+
+@pytest.mark.asyncio
+async def test_failed_create_tools_leave_no_orphan_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed_dir = tmp_path / "allowed"
+    outside_dir = tmp_path / "outside"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed_dir))
+
+    valid_src = allowed_dir / "valid.docx"
+    Document().save(valid_src)
+    outside_src = outside_dir / "secret.docx"
+    Document().save(outside_src)
+
+    # 1. merge_documents with missing source leaves no target directory
+    merge_missing_dir = allowed_dir / "orphan_merge_missing" / "nested"
+    merge_missing_res = await document_tools.merge_documents(
+        str(merge_missing_dir / "out.docx"),
+        [str(valid_src), str(allowed_dir / "does_not_exist.docx")],
+    )
+    _assert_canonical_error(
+        merge_missing_res, error_type="file_not_found", recoverable=False
+    )
+    assert not (allowed_dir / "orphan_merge_missing").exists()
+
+    # 2. merge_documents with out-of-sandbox source leaves no target directory
+    merge_oob_dir = allowed_dir / "orphan_merge_oob" / "nested"
+    merge_oob_res = await document_tools.merge_documents(
+        str(merge_oob_dir / "out.docx"),
+        [str(valid_src), str(outside_src)],
+    )
+    _assert_canonical_error(
+        merge_oob_res, error_type="security_violation", recoverable=False
+    )
+    assert not (allowed_dir / "orphan_merge_oob").exists()
+
+    # 3. build_document with invalid elements fails validation and leaves no directory
+    build_bad_dir = allowed_dir / "orphan_build" / "nested"
+    build_bad_res = await batch_tools.build_document(
+        filename=str(build_bad_dir / "out.docx"),
+        elements=[{"type": "unsupported_element_kind"}],
+    )
+    _assert_canonical_error(build_bad_res, error_type="validation", recoverable=False)
+    assert not (allowed_dir / "orphan_build").exists()
+
+    # 4. copy_document with missing source leaves no destination directory
+    copy_bad_dir = allowed_dir / "orphan_copy" / "nested"
+    copy_bad_res = await document_tools.copy_document(
+        str(allowed_dir / "missing_src.docx"),
+        str(copy_bad_dir / "copied.docx"),
+    )
+    _assert_canonical_error(
+        copy_bad_res, error_type="file_not_found", recoverable=False
+    )
+    assert not (allowed_dir / "orphan_copy").exists()
+
+    # 5. convert_to_pdf with missing source leaves no output directory
+    pdf_bad_dir = allowed_dir / "orphan_pdf" / "nested"
+    pdf_bad_res = await document_tools.convert_to_pdf(
+        str(allowed_dir / "missing_src.docx"),
+        str(pdf_bad_dir / "out.pdf"),
+    )
+    _assert_canonical_error(pdf_bad_res, error_type="file_not_found", recoverable=False)
+    assert not (allowed_dir / "orphan_pdf").exists()
+
+    # 6. create_document with regular file as ancestor fails and creates nothing
+    blocking_file = allowed_dir / "blocker.txt"
+    blocking_file.write_text("not a dir", encoding="utf-8")
+    create_blocked_res = await document_tools.create_document(
+        str(blocking_file / "nested" / "out.docx")
+    )
+    _assert_canonical_error(
+        create_blocked_res, error_type="file_operation", recoverable=True
+    )
+    assert blocking_file.is_file()
+
+    # 7. create_from_markdown with invalid preset leaves no directory
+    md_bad_dir = allowed_dir / "orphan_md" / "nested"
+    md_bad_res = await batch_tools.create_from_markdown(
+        markdown_content="# Hello",
+        filename=str(md_bad_dir / "out.docx"),
+        preset="nonexistent_preset_xyz",
+    )
+    _assert_canonical_error(md_bad_res, error_type="validation", recoverable=False)
+    assert not (allowed_dir / "orphan_md").exists()
+
+
+@pytest.mark.asyncio
+async def test_valid_create_tools_create_nested_parent_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    created_target = tmp_path / "nested_create" / "deep" / "created.docx"
+    create_res = await document_tools.create_document(str(created_target))
+    assert create_res["status"] == "success"
+    assert created_target.is_file()
+
+    built_target = tmp_path / "nested_build" / "deep" / "built.docx"
+    build_res = await batch_tools.build_document(
+        filename=str(built_target),
+        elements=[{"type": "paragraph", "text": "Hello nested build"}],
+    )
+    assert build_res["status"] == "success"
+    assert built_target.is_file()
+
+    copied_target = tmp_path / "nested_copy" / "deep" / "copied.docx"
+    copy_res = await document_tools.copy_document(
+        str(created_target), str(copied_target)
+    )
+    assert copy_res["status"] == "success"
+    assert copied_target.is_file()
+
+    merged_target = tmp_path / "nested_merge" / "deep" / "merged.docx"
+    merge_res = await document_tools.merge_documents(
+        str(merged_target), [str(created_target), str(built_target)]
+    )
+    assert merge_res["status"] == "success"
+    assert merged_target.is_file()
+
+
+def test_ooxml_preflight_permission_and_zip_error_classification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+    import zlib
+
+    from word_mcp.validation import document_validators as dv
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "sample.docx"
+    Document().save(doc_path)
+
+    with patch("zipfile.ZipFile", side_effect=PermissionError("Access denied")):
+        perm_res = dv._validate_docx_path(str(doc_path))
+    assert perm_res is not None
+    _assert_canonical_error(perm_res, error_type="permission_denied", recoverable=False)
+
+    for zip_exc in (
+        zipfile.LargeZipFile("ZIP64 required"),
+        zlib.error("corrupt deflate stream"),
+        EOFError("unexpected EOF"),
+    ):
+        with patch("zipfile.ZipFile", side_effect=zip_exc):
+            res = dv._validate_docx_path(str(doc_path))
+        assert res is not None
+        _assert_canonical_error(res, error_type="document_processing", recoverable=True)
