@@ -19,9 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Staged LibreOffice PDF conversions in a private temporary directory and verified PDF output existence before replacing target files.
 - Filtered symlinks and non-files in `list_available_documents` and verified parent directory writeability in `_check_file_writeable`.
 - Hardened `.github/workflows/release.yml` against tag/input shell injection and added explicit read-only `permissions` and `ruff format --check` to `.github/workflows/ci.yml`.
-- Upgraded locked dependencies (`fastmcp 4.2.6`, `mcp 2.3.0`, `cryptography 50.0.2`, `lxml 6.1.3`, `msoffcrypto-tool 6.1.0`, `starlette 1.10.0`, `pillow 13.0.0`) to resolve all 179 `pip-audit` advisories.
+- Upgraded locked dependencies (`fastmcp 4.2.10`, `mcp 2.4.0`, `cryptography 51.0.1`, `lxml 6.2.1`, `msoffcrypto-tool 6.1.2`, `starlette 1.11.1`, `sse-starlette 4.0.1`, `caio 1.0.0`, `pillow 13.0.0`) and added a dedicated `pip-audit` job to `.github/workflows/ci.yml` to audit `uv.lock` on every push and pull request.
+- Pinned all GitHub Actions `uses:` references across `.github/workflows/` to immutable 40-character commit SHAs and configured weekly grouped Dependabot updates in `.github/dependabot.yml` for `uv` and `github-actions`.
 
 ### Fixed
+- Configured `asyncio_default_fixture_loop_scope = "function"` in `pyproject.toml` to eliminate `PytestDeprecationWarning` on `pytest` runs.
 - Replaced `print()` warnings in `core/styles.py` with `logger.warning` so `stdio` JSON-RPC framing is never corrupted, and normalized hex color / `Pt()` size handling in `create_style`.
 - Enforced resource caps on table dimensions, batch elements, list nesting depth, and footnote `start_number`, and wired `font_name`/`font_size` in `customize_footnote_style`.
 - Preserved sibling run styling in `core_format_text`, supported cross-run and header/footer replacement with accurate counts in `core_find_and_replace_text`, and preserved multi-run formatting and interleaved table order in `core_merge_documents`.
