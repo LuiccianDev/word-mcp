@@ -312,6 +312,72 @@ Texto después del salto de página.
         para_texts = [p.text for p in doc.paragraphs]
         self.assertIn("Plain quote stays a paragraph.", para_texts)
 
+    async def test_missing_filename_guards(self) -> None:
+        """Test missing filename returns validation OperationError and unwrapped calls raise ValidationError."""
+        from word_mcp.exception import ValidationError
+
+        build_res = await batch_tools.build_document(elements=[])
+        self.assertEqual(build_res["status"], "error")
+        self.assertEqual(build_res["error_type"], "validation")
+
+        md_res = await batch_tools.create_from_markdown(markdown_content="# Title")
+        self.assertEqual(md_res["status"], "error")
+        self.assertEqual(md_res["error_type"], "validation")
+
+        append_res = await batch_tools.batch_add_content(elements=[])
+        self.assertEqual(append_res["status"], "error")
+        self.assertEqual(append_res["error_type"], "validation")
+
+        with self.assertRaises(ValidationError):
+            await batch_tools.build_document.__wrapped__(filename=None)
+
+        with self.assertRaises(ValidationError):
+            await batch_tools.create_from_markdown.__wrapped__(
+                markdown_content="# Title", filename=None
+            )
+
+        with self.assertRaises(ValidationError):
+            await batch_tools.batch_add_content.__wrapped__(elements=[], filename=None)
+
+    def test_render_elements_batch_invalid_table_style_falls_back_and_logs(
+        self,
+    ) -> None:
+        """Test unknown or mismatched table styles fall back to default style and log debug output."""
+        from word_mcp.core.batch import render_elements_batch
+
+        doc = Document()
+        elements = [
+            {
+                "type": "table",
+                "headers": ["Col A", "Col B"],
+                "rows": [["1", "2"]],
+                "style": "NonExistentTableStyle",
+            },
+            {
+                "type": "table",
+                "headers": ["Col C", "Col D"],
+                "rows": [["3", "4"]],
+                "style": "Normal",
+            },
+        ]
+
+        with self.assertLogs("word_mcp.core.batch", level="DEBUG") as logs:
+            counts, total, _ = render_elements_batch(doc, elements)
+
+        self.assertEqual(counts, {"table": 2})
+        self.assertEqual(total, 2)
+        self.assertEqual(len(doc.tables), 2)
+        self.assertEqual(doc.tables[0].rows[0].cells[0].text, "Col A")
+        self.assertEqual(doc.tables[1].rows[0].cells[0].text, "Col C")
+        self.assertTrue(
+            any("NonExistentTableStyle" in msg for msg in logs.output),
+            msg=f"Expected debug log for unknown table style, got: {logs.output}",
+        )
+        self.assertTrue(
+            any("Normal" in msg for msg in logs.output),
+            msg=f"Expected debug log for mismatched table style, got: {logs.output}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
