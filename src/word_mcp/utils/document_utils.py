@@ -7,6 +7,7 @@ generating atomic document copies, and normalizing .docx extensions.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import shutil
 import tempfile
@@ -55,26 +56,30 @@ def core_get_document_structure(doc: DocumentType) -> dict[str, Any]:
         )
 
     for table_idx, table in enumerate(doc.tables):
+        rows = table.rows
+        row_count = len(rows)
+        col_count = len(table.columns)
         table_data: dict[str, Any] = {
             "index": table_idx,
-            "rows": len(table.rows),
-            "columns": len(table.columns),
+            "rows": row_count,
+            "columns": col_count,
             "preview": [],
         }
 
-        max_preview_rows = min(3, len(table.rows))
-        max_preview_cols = min(3, len(table.columns))
+        max_preview_rows = min(3, row_count)
+        max_preview_cols = min(3, col_count)
 
-        for row_idx in range(max_preview_rows):
+        for row in itertools.islice(rows, max_preview_rows):
+            cells = row.cells
             row_data: list[str] = []
             for col_idx in range(max_preview_cols):
-                try:
-                    cell_text = table.cell(row_idx, col_idx).text
+                if col_idx < len(cells):
+                    cell_text = cells[col_idx].text
                     preview_text = cell_text[:20] + (
                         "..." if len(cell_text) > 20 else ""
                     )
                     row_data.append(preview_text)
-                except IndexError:
+                else:
                     row_data.append("N/A")
 
             if row_data:

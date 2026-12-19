@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Replaced quadratic `Table.cell(i, j)` / repeated `table.rows[i]` indexing and per-cell `parse_xml` shading with linear row/cell traversal and `OxmlElement("w:shd")` across `core_add_table`, `copy_table`, `apply_table_style`, `_apply_shading`, `_summarize_table`, `render_element`, and `core_get_document_structure`.
 
 ### Removed
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.

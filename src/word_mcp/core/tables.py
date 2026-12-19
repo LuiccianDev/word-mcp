@@ -9,8 +9,8 @@ import re
 from typing import Any
 
 from docx.document import Document
-from docx.oxml import OxmlElement, parse_xml
-from docx.oxml.ns import nsdecls, qn
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.table import Table, _Cell, _Row
 
 from word_mcp.core.styles import copy_run_formatting
@@ -26,6 +26,7 @@ MAX_TABLE_CELLS = 50_000
 MAX_TABLE_ROW_LIMIT = 100
 MAX_TABLE_CELL_CHARS = 500
 MAX_BULK_TABLE_ROWS_TOTAL = 200
+HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")
 
 
 def validate_table_dimensions(rows: int, cols: int) -> None:
@@ -113,9 +114,10 @@ def apply_table_style(
         bool: True if formatting was applied successfully, False otherwise.
     """
     try:
+        rows = table.rows
         # Format header row if requested
-        if has_header_row and table.rows:
-            _format_header_row(table.rows[0])
+        if has_header_row and len(rows) > 0:
+            _format_header_row(next(iter(rows)))
 
         # Apply borders if specified
         if border_style is not None:
@@ -143,22 +145,24 @@ def copy_table(source_table: Table, target_doc: Document) -> Table:
     Raises:
         ValueError: If the source table has no rows or columns.
     """
-    if not source_table.rows or not source_table.columns:
+    source_rows = source_table.rows
+    source_cols = source_table.columns
+    if not source_rows or not source_cols:
         raise ValueError("Source table has no rows or columns")
 
     # Create a new table with matching dimensions
     new_table: Table = target_doc.add_table(
-        rows=len(source_table.rows), cols=len(source_table.columns)
+        rows=len(source_rows), cols=len(source_cols)
     )
 
     # Apply the same style if possible
     _apply_table_style(source_table, new_table)
 
     # Copy cell contents and formatting
-    for i, row in enumerate(source_table.rows):
-        for j, cell in enumerate(row.cells):
-            if i < len(new_table.rows) and j < len(new_table.rows[i].cells):
-                _copy_table_cell_contents(cell, new_table.cell(i, j))
+    new_rows = new_table.rows
+    for src_row, dst_row in zip(source_rows, new_rows):
+        for src_cell, dst_cell in zip(src_row.cells, dst_row.cells):
+            _copy_table_cell_contents(src_cell, dst_cell)
 
     return new_table
 
@@ -183,13 +187,9 @@ def core_add_table(
     table.style = "Table Grid"
 
     if data:
-        for i, row_data in enumerate(data):
-            if i >= rows:
-                break
-            for j, cell_value in enumerate(row_data):
-                if j >= cols:
-                    break
-                table.cell(i, j).text = str(cell_value)
+        for row, row_data in zip(table.rows, data):
+            for cell, cell_value in zip(row.cells, row_data):
+                cell.text = str(cell_value)
 
     return table
 
@@ -242,14 +242,9 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
         table: The table to apply shading to.
         shading: 2D list of color values (by row and column).
     """
-    HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")  # noqa: N806
-
-    for i, row_colors in enumerate(shading):
-        if i >= len(table.rows):
-            break
-
-        for j, color in enumerate(row_colors):
-            if j >= len(table.rows[i].cells) or not color:
+    for row, row_colors in zip(table.rows, shading):
+        for cell, color in zip(row.cells, row_colors):
+            if not color:
                 continue
 
             cleaned_color = color.lstrip("#")
@@ -257,14 +252,12 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
                 continue
 
             try:
-                cell = table.rows[i].cells[j]
                 tc_pr = cell._tc.get_or_add_tcPr()
                 existing_shd = tc_pr.find(qn("w:shd"))
                 if existing_shd is not None:
                     tc_pr.remove(existing_shd)
-                shading_elm = parse_xml(
-                    f'<w:shd {nsdecls("w")} w:fill="{cleaned_color}"/>'
-                )
+                shading_elm = OxmlElement("w:shd")
+                shading_elm.set(qn("w:fill"), cleaned_color)
                 tc_pr.append(shading_elm)
             except (ValueError, AttributeError):
                 # Skip invalid color formats or malformed XML
@@ -363,10 +356,11 @@ def _summarize_table(
     effective_limit: int,
 ) -> tuple[dict[str, Any], int]:
     """Build bounded summary (and optional row slice) for a single table."""
-    row_count = len(table.rows)
+    table_rows = table.rows
+    row_count = len(table_rows)
     col_count = len(table.columns) if row_count > 0 else 0
     headers, cells_truncated = (
-        _bound_row_cells(table.rows[0]) if row_count > 0 else ([], False)
+        _bound_row_cells(next(iter(table_rows))) if row_count > 0 else ([], False)
     )
     entry: dict[str, Any] = {
         "table_index": idx,
@@ -379,8 +373,8 @@ def _summarize_table(
         start_row = min(offset, row_count)
         end_row = min(row_count, start_row + effective_limit)
         rows: list[list[str]] = []
-        for r in range(start_row, end_row):
-            row_cells, row_clipped = _bound_row_cells(table.rows[r])
+        for row in table_rows[start_row:end_row]:
+            row_cells, row_clipped = _bound_row_cells(row)
             cells_truncated = cells_truncated or row_clipped
             rows.append(row_cells)
         rows_returned = len(rows)
