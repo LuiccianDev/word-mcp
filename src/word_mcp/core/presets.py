@@ -7,6 +7,7 @@ Provides context-adaptive profiles (``modern``, ``formal``, ``report``,
 
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 from typing import Any
 
@@ -16,6 +17,8 @@ from docx.shared import Cm, Inches, Length, Pt, RGBColor
 
 from word_mcp.core.styles import ensure_heading_style
 
+
+logger = logging.getLogger(__name__)
 
 PAGE_SIZES: dict[str, tuple[Length, Length]] = {
     "letter": (Inches(8.5), Inches(11.0)),
@@ -259,7 +262,19 @@ def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None
             style.font.size = Pt(font_size)
             style.paragraph_format.line_spacing = line_spacing
             style.paragraph_format.space_after = Pt(space_after)
-        except (KeyError, AttributeError):
+        except KeyError as exc:
+            logger.debug(
+                "Optional style '%s' not found while applying profile typography (%s)",
+                style_name,
+                type(exc).__name__,
+            )
+            continue
+        except AttributeError as exc:
+            logger.warning(
+                "Failed to apply profile typography to style '%s' (%s)",
+                style_name,
+                type(exc).__name__,
+            )
             continue
 
     ensure_heading_style(doc)
@@ -268,27 +283,44 @@ def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None
         style_name = f"Heading {level}"
         try:
             h_style = doc.styles[style_name]
-        except KeyError:
+        except KeyError as exc:
+            logger.debug(
+                "Optional style '%s' not found while applying profile typography (%s)",
+                style_name,
+                type(exc).__name__,
+            )
             continue
-        cfg = headings_cfg.get(level)
-        h_style.font.name = font_name
-        h_style.paragraph_format.keep_with_next = True
-        if cfg:
-            h_style.font.size = Pt(float(cfg["size"]))
-            h_style.font.bold = bool(cfg.get("bold", True))
-            h_style.font.italic = bool(cfg.get("italic", False))
-            if "color" in cfg:
-                c = cfg["color"]
-                h_style.font.color.rgb = c if isinstance(c, RGBColor) else RGBColor(*c)
-            if "alignment" in cfg:
-                h_style.paragraph_format.alignment = cfg["alignment"]
-            if "space_before" in cfg:
-                h_style.paragraph_format.space_before = Pt(float(cfg["space_before"]))
-            if "space_after" in cfg:
-                h_style.paragraph_format.space_after = Pt(float(cfg["space_after"]))
-        else:
-            h_style.font.size = Pt(font_size)
-            h_style.font.bold = True
+        try:
+            cfg = headings_cfg.get(level)
+            h_style.font.name = font_name
+            h_style.paragraph_format.keep_with_next = True
+            if cfg:
+                h_style.font.size = Pt(float(cfg["size"]))
+                h_style.font.bold = bool(cfg.get("bold", True))
+                h_style.font.italic = bool(cfg.get("italic", False))
+                if "color" in cfg:
+                    c = cfg["color"]
+                    h_style.font.color.rgb = (
+                        c if isinstance(c, RGBColor) else RGBColor(*c)
+                    )
+                if "alignment" in cfg:
+                    h_style.paragraph_format.alignment = cfg["alignment"]
+                if "space_before" in cfg:
+                    h_style.paragraph_format.space_before = Pt(
+                        float(cfg["space_before"])
+                    )
+                if "space_after" in cfg:
+                    h_style.paragraph_format.space_after = Pt(float(cfg["space_after"]))
+            else:
+                h_style.font.size = Pt(font_size)
+                h_style.font.bold = True
+        except AttributeError as exc:
+            logger.warning(
+                "Failed to apply profile typography to style '%s' (%s)",
+                style_name,
+                type(exc).__name__,
+            )
+            continue
 
     for special, scale, bold in (("Title", 1.8, True), ("Subtitle", 1.2, False)):
         try:
@@ -296,5 +328,17 @@ def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None
             s.font.name = font_name
             s.font.size = Pt(round(font_size * scale, 1))
             s.font.bold = bold
-        except (KeyError, AttributeError):
+        except KeyError as exc:
+            logger.debug(
+                "Optional style '%s' not found while applying profile typography (%s)",
+                special,
+                type(exc).__name__,
+            )
+            continue
+        except AttributeError as exc:
+            logger.warning(
+                "Failed to apply profile typography to style '%s' (%s)",
+                special,
+                type(exc).__name__,
+            )
             continue

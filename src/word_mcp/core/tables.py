@@ -5,6 +5,7 @@ This module provides functionality for working with tables in Word documents,
 including formatting borders, applying styles, and copying tables between documents.
 """
 
+import logging
 import re
 from typing import Any
 
@@ -15,6 +16,8 @@ from docx.table import Table, _Cell, _Row
 
 from word_mcp.core.styles import copy_run_formatting
 
+
+logger = logging.getLogger(__name__)
 
 # Type aliases for better code readability
 CellBorderStyle = dict[str, str | bool | int]
@@ -126,7 +129,14 @@ def apply_table_style(
             _apply_shading(table, shading)
 
         return True
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError) as exc:
+        logger.warning(
+            "Failed to apply table style (border_style=%r, has_header_row=%s, has_shading=%s) (%s)",
+            border_style,
+            has_header_row,
+            shading is not None,
+            type(exc).__name__,
+        )
         return False
 
 
@@ -266,8 +276,14 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
                     f'<w:shd {nsdecls("w")} w:fill="{cleaned_color}"/>'
                 )
                 tc_pr.append(shading_elm)
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError) as exc:
                 # Skip invalid color formats or malformed XML
+                logger.debug(
+                    "Skipping shading for table cell (%d, %d) (%s)",
+                    i,
+                    j,
+                    type(exc).__name__,
+                )
                 continue
 
 

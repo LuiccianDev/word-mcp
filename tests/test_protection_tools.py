@@ -1,10 +1,14 @@
 """Tests for document protection and PBKDF2 password hashing."""
 
+import logging
+from pathlib import Path
+
 import pytest
 from docx import Document
 
 from word_mcp.core.protection import (
     core_add_protection_info,
+    core_is_section_editable,
     core_verify_document_protection,
     hash_password,
     verify_password,
@@ -107,3 +111,35 @@ class TestRestrictedEditingProtection:
         assert success is True
         assert "successfully" in msg
         assert not metadata_file.exists()
+
+    def test_is_section_editable_logs_sanitized_warning_on_corrupt_metadata(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capture_logger,
+    ) -> None:
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+        doc_file = tmp_path / "protected_doc.docx"
+        Document().save(str(doc_file))
+
+        metadata_file = tmp_path / "protected_doc.protection"
+        secret_token = "TOP_SECRET_HASH_VALUE_999"
+        metadata_file.write_text(
+            f'{{"password_hash": "{secret_token}", corrupt', encoding="utf-8"
+        )
+
+        with capture_logger("word_mcp.core.protection", logging.WARNING) as records:
+            editable = core_is_section_editable(str(doc_file), "Finance")
+
+        assert editable is False
+        warnings = [r for r in records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        msg = warnings[0].getMessage()
+        assert "protected_doc.docx" in msg
+        assert "Finance" in msg
+        assert "JSONDecodeError" in msg
+        assert str(tmp_path) not in msg
+        assert str(doc_file) not in msg
+        assert str(metadata_file) not in msg
+        assert secret_token not in msg

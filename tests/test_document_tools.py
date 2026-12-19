@@ -1,5 +1,6 @@
 """Tests for the document_tools module."""
 
+import logging
 import os
 from collections.abc import Generator
 from pathlib import Path
@@ -181,3 +182,42 @@ async def test_get_document_tables_metadata_and_paginated_rows(
 
     bad_idx = await document_tools.get_document_tables(str(doc_path), table_index=99)
     assert bad_idx["status"] == "error"
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_list_available_documents_logs_sanitized_warning_on_skipped_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capture_logger: object,
+) -> None:
+    """Skipped .docx files emit a sanitized WARNING with basename and error type only."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    good_path = tmp_path / "good.docx"
+    bad_path = tmp_path / "broken_secret.docx"
+    Document().save(good_path)
+    Document().save(bad_path)
+
+    orig_getsize = os.path.getsize
+
+    def fake_getsize(path: str | os.PathLike[str]) -> int:
+        if Path(path).name == "broken_secret.docx":
+            raise PermissionError(f"Permission denied: {bad_path}")
+        return orig_getsize(path)
+
+    monkeypatch.setattr(document_tools.os.path, "getsize", fake_getsize)
+
+    assert callable(capture_logger)
+    with capture_logger("word_mcp.tools.document_tools", logging.WARNING) as records:
+        result = await document_tools.list_available_documents()
+
+    assert result["status"] == "success"
+    assert [d["name"] for d in result["documents"]] == ["good.docx"]
+
+    warnings = [r for r in records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    msg = warnings[0].getMessage()
+    assert "broken_secret.docx" in msg
+    assert "PermissionError" in msg
+    assert str(tmp_path) not in msg
+    assert str(bad_path) not in msg

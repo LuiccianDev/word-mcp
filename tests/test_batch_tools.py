@@ -312,6 +312,43 @@ Texto después del salto de página.
         para_texts = [p.text for p in doc.paragraphs]
         self.assertIn("Plain quote stays a paragraph.", para_texts)
 
+    def test_render_element_logs_warning_on_invalid_table_style(self) -> None:
+        """Invalid table styles emit a WARNING while still rendering the table."""
+        from word_mcp.core.batch import render_element
+
+        doc = Document()
+        with self.assertLogs("word_mcp.core.batch", level="WARNING") as cm:
+            elem_type = render_element(
+                doc,
+                {
+                    "type": "table",
+                    "headers": ["Col A"],
+                    "rows": [["Val 1"]],
+                    "style": "NonExistentTableStyleXYZ",
+                },
+            )
+
+        self.assertEqual(elem_type, "table")
+        self.assertEqual(len(doc.tables), 1)
+        self.assertEqual(doc.tables[0].rows[1].cells[0].text, "Val 1")
+        self.assertTrue(
+            any(
+                "NonExistentTableStyleXYZ" in line and "KeyError" in line
+                for line in cm.output
+            )
+        )
+
+    def test_inline_hyperlink_invalid_url_remains_silent_fallback(self) -> None:
+        """Invalid inline hyperlink URLs intentionally fall back to plain text silently."""
+        from word_mcp.core.batch import add_inline_formatted_text
+
+        doc = Document()
+        p = doc.add_paragraph()
+        with self.assertNoLogs("word_mcp.core.batch", level="DEBUG"):
+            add_inline_formatted_text(p, "Click [here](javascript:alert(1)) now")
+
+        self.assertEqual(p.text, "Click [here](javascript:alert(1)) now")
+
 
 if __name__ == "__main__":
     unittest.main()

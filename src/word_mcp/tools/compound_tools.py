@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import inspect
+import logging
 import types
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -35,6 +36,8 @@ from word_mcp.tools import (
 )
 
 
+logger = logging.getLogger(__name__)
+
 _ToolFn = Callable[..., Awaitable[dict[str, Any]]]
 _PARAM_ALIASES: dict[str, str] = {"file_path": "filename"}
 _TYPE_ADAPTER_CACHE: dict[Any, TypeAdapter[Any]] = {}
@@ -53,7 +56,17 @@ def _get_resolved_hints(handler: _ToolFn) -> dict[str, Any]:
     """Resolve type hints safely, falling back to raw annotations on failure."""
     try:
         return get_type_hints(handler)
-    except Exception:
+    except Exception as exc:
+        handler_name = getattr(
+            handler,
+            "__qualname__",
+            getattr(handler, "__name__", type(handler).__name__),
+        )
+        logger.debug(
+            "Failed to resolve type hints for '%s' (%s); falling back to raw annotations",
+            handler_name,
+            type(exc).__name__,
+        )
         return {}
 
 
@@ -104,7 +117,12 @@ def _get_type_adapter(annotation: Any) -> TypeAdapter[Any] | None:
     if adapter is None:
         try:
             adapter = TypeAdapter(annotation)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Failed to build TypeAdapter for annotation '%s' (%s); skipping runtime type validation",
+                _format_type_name(annotation),
+                type(exc).__name__,
+            )
             return None
         _TYPE_ADAPTER_CACHE[annotation] = adapter
     return adapter

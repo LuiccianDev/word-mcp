@@ -376,7 +376,13 @@ def core_is_section_editable(doc_path: str, section_name: str) -> bool:
 
     except SecurityError:
         raise
-    except (OSError, json.JSONDecodeError, KeyError, DocumentProcessingError):
+    except (OSError, json.JSONDecodeError, KeyError, DocumentProcessingError) as exc:
+        logger.warning(
+            "Failed to read protection metadata for '%s' while checking section '%s' (%s); treating section as non-editable",
+            Path(doc_path).name,
+            section_name,
+            type(exc).__name__,
+        )
         return False
 
 

@@ -1,5 +1,7 @@
 """Tests for context-adaptive document profiles, page sizes, TOC, and APA formatting."""
 
+import logging
+
 import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -168,3 +170,66 @@ def test_parse_markdown_preserves_nested_lists():
     assert items[0] == "Top item"
     assert isinstance(items[1], dict) and items[1]["level"] == 1
     assert items[1]["text"] == "Child item"
+
+
+def test_apply_profile_typography_logs_debug_for_missing_and_warning_for_attr_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_logger,
+) -> None:
+    from word_mcp.core import presets
+
+    monkeypatch.setattr(presets, "ensure_heading_style", lambda _doc: None)
+
+    class BrokenStyle:
+        @property
+        def font(self) -> object:
+            raise AttributeError("broken font property")
+
+    class FakeFont:
+        def __init__(self) -> None:
+            self.name = None
+            self.size = None
+            self.bold = None
+            self.italic = None
+
+    class FakeParagraphFormat:
+        def __init__(self) -> None:
+            self.line_spacing = None
+            self.space_after = None
+            self.keep_with_next = None
+
+    class GoodStyle:
+        def __init__(self) -> None:
+            self.font = FakeFont()
+            self.paragraph_format = FakeParagraphFormat()
+
+    class FakeDoc:
+        def __init__(self) -> None:
+            self.styles = {
+                "Normal": GoodStyle(),
+                "List Bullet": BrokenStyle(),
+                # "List Number" intentionally missing -> KeyError (DEBUG)
+                "Heading 1": BrokenStyle(),
+                # "Heading 2..9" intentionally missing -> KeyError (DEBUG)
+                "Title": BrokenStyle(),
+                # "Subtitle" intentionally missing -> KeyError (DEBUG)
+            }
+
+    fake_doc = FakeDoc()
+    profile = presets.resolve_profile("modern")
+
+    with capture_logger("word_mcp.core.presets", logging.DEBUG) as records:
+        presets.apply_profile_typography(fake_doc, profile)  # type: ignore[arg-type]
+
+    assert fake_doc.styles["Normal"].font.name == "Calibri"  # type: ignore[attr-defined]
+
+    debug_msgs = [r.getMessage() for r in records if r.levelno == logging.DEBUG]
+    warn_msgs = [r.getMessage() for r in records if r.levelno == logging.WARNING]
+
+    assert any("List Number" in m and "KeyError" in m for m in debug_msgs)
+    assert any("Subtitle" in m and "KeyError" in m for m in debug_msgs)
+    assert any("Heading 2" in m and "KeyError" in m for m in debug_msgs)
+
+    assert any("List Bullet" in m and "AttributeError" in m for m in warn_msgs)
+    assert any("Heading 1" in m and "AttributeError" in m for m in warn_msgs)
+    assert any("Title" in m and "AttributeError" in m for m in warn_msgs)

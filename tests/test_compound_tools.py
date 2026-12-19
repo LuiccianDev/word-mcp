@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -428,3 +429,57 @@ async def test_compound_word_content_batch_edit(
     )
     assert res["status"] == "success"
     assert res["applied_count"] == 2
+
+
+def test_get_resolved_hints_logs_debug_on_failure(
+    capture_logger: Any,
+) -> None:
+    from word_mcp.tools import compound_tools
+
+    async def broken_handler(filename: "UnresolvableTypeName") -> dict[str, Any]:  # type: ignore[name-defined]  # noqa: F821
+        return {"filename": filename}
+
+    with capture_logger("word_mcp.tools.compound_tools", logging.DEBUG) as records:
+        hints = compound_tools._get_resolved_hints(broken_handler)
+
+    assert hints == {}
+    debug_records = [r for r in records if r.levelno == logging.DEBUG]
+    assert len(debug_records) == 1
+    msg = debug_records[0].getMessage()
+    assert "broken_handler" in msg
+    assert "NameError" in msg
+
+
+def test_get_type_adapter_logs_warning_and_skips_validation(
+    monkeypatch: pytest.MonkeyPatch,
+    capture_logger: Any,
+) -> None:
+    from word_mcp.tools import compound_tools
+
+    class CustomUnvalidatedType:
+        pass
+
+    def failing_type_adapter(_annotation: Any) -> Any:
+        raise RuntimeError("unsupported schema")
+
+    monkeypatch.setattr(compound_tools, "TypeAdapter", failing_type_adapter)
+    monkeypatch.delitem(
+        compound_tools._TYPE_ADAPTER_CACHE, CustomUnvalidatedType, raising=False
+    )
+
+    with capture_logger("word_mcp.tools.compound_tools", logging.WARNING) as records:
+        adapter = compound_tools._get_type_adapter(CustomUnvalidatedType)
+
+    assert adapter is None
+    warnings = [r for r in records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    msg = warnings[0].getMessage()
+    assert "CustomUnvalidatedType" in msg
+    assert "RuntimeError" in msg
+
+    async def sample_handler(payload: CustomUnvalidatedType) -> dict[str, Any]:
+        return {"payload": payload}
+
+    spec = compound_tools.ActionSpec.from_handler("sample", sample_handler)
+    bound = spec.bind_and_validate("word_document", {"payload": "raw-value"})
+    assert bound == {"payload": "raw-value"}

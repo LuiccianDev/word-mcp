@@ -6,6 +6,7 @@ Word documents with security checks for file system access.
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -37,6 +38,9 @@ from word_mcp.validation.document_validators import (
     validate_docx_create,
     validate_docx_read,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @validate_docx_create("filename")
@@ -131,7 +135,12 @@ async def list_available_documents(
             try:
                 resolved = resolve_sandboxed_path(file_path)
                 size_kb = os.path.getsize(resolved) / 1024
-            except (OSError, SecurityError, ValidationError):
+            except (OSError, SecurityError, ValidationError) as exc:
+                logger.warning(
+                    "Skipping document '%s' during listing (%s)",
+                    file,
+                    type(exc).__name__,
+                )
                 continue
             all_documents.append(
                 {
