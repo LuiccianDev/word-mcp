@@ -12,23 +12,27 @@ from dataclasses import dataclass
 from typing import Any
 
 from docx.document import Document as DocumentType
-from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.opc.constants import RELATIONSHIP_TYPE as RT
-from docx.oxml import OxmlElement, parse_xml
-from docx.oxml.ns import nsdecls, qn
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
-from docx.text.run import Run
 
-from word_mcp.core.content import core_add_table_of_contents
-from word_mcp.core.links import validate_hyperlink_url
+from word_mcp.core.content import add_heading_paragraph, core_add_table_of_contents
+from word_mcp.core.headers_footers import set_section_footer, set_section_header
+from word_mcp.core.links import append_hyperlink_to_paragraph
 from word_mcp.core.presets import (
     apply_profile_typography,
-    resolve_page_size,
     resolve_profile,
 )
-from word_mcp.core.tables import validate_table_dimensions
+from word_mcp.core.properties import apply_section_page_layout
+from word_mcp.core.tables import (
+    create_styled_table,
+    set_cell_border,
+    set_cell_margins,
+    set_cell_shading,
+    set_table_width,
+)
 from word_mcp.validation.document_validators import PathAccess, validate_path
 
 
@@ -112,40 +116,30 @@ def _render_callout_box(
     style: CalloutStyle,
     title: str | None = None,
 ) -> None:
-    table = doc.add_table(rows=1, cols=1)
-    tbl_pr = table._tbl.tblPr
-    tbl_w = tbl_pr.find(qn("w:tblW"))
-    if tbl_w is not None:
-        tbl_pr.remove(tbl_w)
-    tbl_pr.append(parse_xml(f'<w:tblW {nsdecls("w")} w:w="5000" w:type="pct"/>'))
+    table = create_styled_table(doc, rows=1, cols=1, style=None)
+    set_table_width(table, 5000, unit="pct")
 
     cell = table.cell(0, 0)
-    tc_pr = cell._tc.get_or_add_tcPr()
-    tc_pr.append(
-        parse_xml(
-            f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="{style.fill_hex}"/>'
-        )
+    set_cell_shading(cell, style.fill_hex)
+    set_cell_border(
+        cell,
+        top=True,
+        bottom=True,
+        right=True,
+        val="none",
+        sz=0,
+        space=0,
+        color="auto",
     )
-    tc_pr.append(
-        parse_xml(
-            f"<w:tcBorders {nsdecls('w')}>"
-            f'  <w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-            f'  <w:left w:val="single" w:sz="24" w:space="0" w:color="{style.accent_hex}"/>'
-            f'  <w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-            f'  <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-            f"</w:tcBorders>"
-        )
+    set_cell_border(
+        cell,
+        left=True,
+        val="single",
+        sz=24,
+        space=0,
+        color=style.accent_hex,
     )
-    tc_pr.append(
-        parse_xml(
-            f"<w:tcMar {nsdecls('w')}>"
-            f'  <w:top w:w="120" w:type="dxa"/>'
-            f'  <w:left w:w="200" w:type="dxa"/>'
-            f'  <w:bottom w:w="120" w:type="dxa"/>'
-            f'  <w:right w:w="160" w:type="dxa"/>'
-            f"</w:tcMar>"
-        )
-    )
+    set_cell_margins(cell, top=120, left=200, bottom=120, right=160)
 
     p = cell.paragraphs[0]
     p.paragraph_format.space_before = Pt(2)
@@ -199,23 +193,13 @@ def apply_document_settings(
     if page_size is not None:
         config["page_size"] = page_size
 
-    if orientation is not None and orientation.lower() not in ("portrait", "landscape"):
-        raise ValueError("Orientation must be 'portrait' or 'landscape'")
-
-    width, height = resolve_page_size(str(config.get("page_size", "letter")))
+    orient = orientation or "portrait"
+    page_size_str = str(config.get("page_size", "letter"))
     apply_profile_typography(doc, config)
 
     # Configure sections (page size, margins, orientation, headers/footers)
     for section in doc.sections:
-        orient = (orientation or "portrait").lower()
-        if orient == "landscape":
-            section.orientation = WD_ORIENT.LANDSCAPE
-            section.page_width = max(width, height)
-            section.page_height = min(width, height)
-        else:
-            section.orientation = WD_ORIENT.PORTRAIT
-            section.page_width = min(width, height)
-            section.page_height = max(width, height)
+        apply_section_page_layout(section, orientation=orient, page_size=page_size_str)
 
         m = config.get("margins", {})
         if "top" in m:
@@ -228,16 +212,14 @@ def apply_document_settings(
             section.right_margin = Cm(float(m["right"]))
 
         if header_text:
-            header_para = section.header.paragraphs[0]
-            header_para.text = header_text
+            header_para = set_section_header(section, header_text)
             header_para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             if len(header_para.runs) > 0:
                 header_para.runs[0].font.size = Pt(8.5)
                 header_para.runs[0].font.color.rgb = RGBColor(128, 128, 128)
 
         if footer_text or page_numbers:
-            footer_para = section.footer.paragraphs[0]
-            footer_para.text = footer_text or ""
+            footer_para = set_section_footer(section, footer_text or "")
             footer_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
             if page_numbers:
                 if footer_text:
@@ -255,23 +237,13 @@ _INLINE_LINK_RE = re.compile(r"^\[([^\[\]]+)\]\(([^\s()]+)\)$")
 
 def _append_inline_hyperlink(paragraph: Any, label: str, target: str) -> bool:
     """Append an external or bookmark w:hyperlink to paragraph; return False if invalid."""
-    hyperlink = OxmlElement("w:hyperlink")
     if target.startswith("#") and len(target) > 1:
-        hyperlink.set(qn("w:anchor"), target[1:].replace(" ", "_"))
-    else:
-        try:
-            safe_target = validate_hyperlink_url(target)
-        except ValueError:
-            return False
-        r_id = paragraph.part.relate_to(safe_target, RT.HYPERLINK, is_external=True)
-        hyperlink.set(qn("r:id"), r_id)
-
-    run = Run(OxmlElement("w:r"), paragraph)
-    run.text = label
-    run.font.color.theme_color = 10
-    run.font.underline = True
-    hyperlink.append(run._r)
-    paragraph._p.append(hyperlink)
+        append_hyperlink_to_paragraph(paragraph, label, bookmark=target[1:])
+        return True
+    try:
+        append_hyperlink_to_paragraph(paragraph, label, url=target)
+    except ValueError:
+        return False
     return True
 
 
@@ -365,7 +337,7 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
     if elem_type == "heading":
         level = int(elem.get("level", 1))
         text = elem.get("text", "")
-        p = doc.add_heading(text, level=min(max(level, 1), 9))
+        p, _ = add_heading_paragraph(doc, text, level=min(max(level, 1), 9))
         align = elem.get("alignment")
         if align in ALIGNMENT_MAP:
             p.alignment = ALIGNMENT_MAP[align]
@@ -401,14 +373,8 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         total_cols = (
             len(headers) if headers else (len(rows_data[0]) if rows_data else 1)
         )
-        validate_table_dimensions(total_rows, total_cols)
-
-        table = doc.add_table(rows=total_rows, cols=total_cols)
+        table = create_styled_table(doc, rows=total_rows, cols=total_cols, style=style)
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
-        try:
-            table.style = style
-        except Exception:
-            pass
 
         current_row = 0
         if headers:
@@ -517,7 +483,8 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
 
     elif elem_type in ("references", "bibliography"):
         if elem.get("include_heading", True):
-            doc.add_heading(
+            add_heading_paragraph(
+                doc,
                 str(elem.get("title", "References")),
                 level=min(max(int(elem.get("level", 1)), 1), 9),
             )

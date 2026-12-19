@@ -9,8 +9,8 @@ import re
 from typing import Any
 
 from docx.document import Document
-from docx.oxml import OxmlElement, parse_xml
-from docx.oxml.ns import nsdecls, qn
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.table import Table, _Cell, _Row
 
 from word_mcp.core.styles import copy_run_formatting
@@ -26,6 +26,7 @@ MAX_TABLE_CELLS = 50_000
 MAX_TABLE_ROW_LIMIT = 100
 MAX_TABLE_CELL_CHARS = 500
 MAX_BULK_TABLE_ROWS_TOTAL = 200
+_HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")
 
 
 def validate_table_dimensions(rows: int, cols: int) -> None:
@@ -37,6 +38,92 @@ def validate_table_dimensions(rows: int, cols: int) -> None:
             f"Table dimensions ({rows}x{cols}) exceed limits "
             f"(max {MAX_TABLE_ROWS} rows, {MAX_TABLE_COLS} cols, {MAX_TABLE_CELLS} cells)."
         )
+
+
+def set_table_width(table: Table, width: int, unit: str = "pct") -> None:
+    """Set table width idempotently by replacing any existing ``w:tblW`` element."""
+    tbl_pr = table._tbl.tblPr
+    for existing in tbl_pr.findall(qn("w:tblW")):
+        tbl_pr.remove(existing)
+    tbl_w = OxmlElement("w:tblW")
+    tbl_w.set(qn("w:w"), str(width))
+    tbl_w.set(qn("w:type"), unit)
+    tbl_pr.append(tbl_w)
+
+
+def set_cell_shading(
+    cell: _Cell,
+    fill_hex: str,
+    val: str = "clear",
+    color: str = "auto",
+) -> None:
+    """Set cell background shading idempotently, removing any previous ``w:shd`` nodes."""
+    cleaned_color = fill_hex.lstrip("#")
+    if not _HEX_COLOR_RE.match(cleaned_color):
+        raise ValueError(f"Invalid hex fill color: '{fill_hex}'")
+
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for existing_shd in tc_pr.findall(qn("w:shd")):
+        tc_pr.remove(existing_shd)
+
+    shading_elm = OxmlElement("w:shd")
+    shading_elm.set(qn("w:val"), val)
+    shading_elm.set(qn("w:color"), color)
+    shading_elm.set(qn("w:fill"), cleaned_color)
+    tc_pr.append(shading_elm)
+
+
+def set_cell_margins(
+    cell: _Cell,
+    *,
+    top: int | None = None,
+    bottom: int | None = None,
+    left: int | None = None,
+    right: int | None = None,
+    unit: str = "dxa",
+) -> None:
+    """Set cell inner margins idempotently without duplicating ``w:tcMar`` or side nodes."""
+    sides = {"top": top, "left": left, "bottom": bottom, "right": right}
+    if all(value is None for value in sides.values()):
+        return
+
+    tc_pr = cell._tc.get_or_add_tcPr()
+    existing_mars = tc_pr.findall(qn("w:tcMar"))
+    if existing_mars:
+        tc_mar = existing_mars[0]
+        for extra in existing_mars[1:]:
+            tc_pr.remove(extra)
+    else:
+        tc_mar = OxmlElement("w:tcMar")
+        tc_pr.append(tc_mar)
+
+    for side, value in sides.items():
+        if value is None:
+            continue
+        side_tag = f"w:{side}"
+        for existing_side in tc_mar.findall(qn(side_tag)):
+            tc_mar.remove(existing_side)
+        side_el = OxmlElement(side_tag)
+        side_el.set(qn("w:w"), str(value))
+        side_el.set(qn("w:type"), unit)
+        tc_mar.append(side_el)
+
+
+def create_styled_table(
+    doc: Document,
+    rows: int,
+    cols: int,
+    style: str | None = "Table Grid",
+) -> Table:
+    """Create a validated table and apply a style safely, ignoring missing styles."""
+    validate_table_dimensions(rows, cols)
+    table: Table = doc.add_table(rows=rows, cols=cols)
+    if style:
+        try:
+            table.style = style
+        except (ValueError, KeyError):
+            pass
+    return table
 
 
 def set_cell_border(cell: _Cell, **kwargs: str | bool | int) -> None:
@@ -177,10 +264,7 @@ def core_add_table(
     Returns:
         Table: The newly created table.
     """
-    validate_table_dimensions(rows, cols)
-
-    table: Table = doc.add_table(rows=rows, cols=cols)
-    table.style = "Table Grid"
+    table = create_styled_table(doc, rows=rows, cols=cols, style="Table Grid")
 
     if data:
         for i, row_data in enumerate(data):
@@ -242,8 +326,6 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
         table: The table to apply shading to.
         shading: 2D list of color values (by row and column).
     """
-    HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")  # noqa: N806
-
     for i, row_colors in enumerate(shading):
         if i >= len(table.rows):
             break
@@ -252,20 +334,8 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
             if j >= len(table.rows[i].cells) or not color:
                 continue
 
-            cleaned_color = color.lstrip("#")
-            if not HEX_COLOR_RE.match(cleaned_color):
-                continue
-
             try:
-                cell = table.rows[i].cells[j]
-                tc_pr = cell._tc.get_or_add_tcPr()
-                existing_shd = tc_pr.find(qn("w:shd"))
-                if existing_shd is not None:
-                    tc_pr.remove(existing_shd)
-                shading_elm = parse_xml(
-                    f'<w:shd {nsdecls("w")} w:fill="{cleaned_color}"/>'
-                )
-                tc_pr.append(shading_elm)
+                set_cell_shading(table.rows[i].cells[j], color)
             except (ValueError, AttributeError):
                 # Skip invalid color formats or malformed XML
                 continue

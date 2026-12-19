@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed Clark notation border replacement (`qn()`), duplicate `<w:shd>` removal, and unique bookmark `w:id` generation, updated `server.py` `instructions` for active `WORD_MCP_TOOLS` mode, and replaced `" | Pág. "` with `" | Page "`.
 
 ### Changed
+- Extracted shared in-memory primitives (`append_hyperlink_to_paragraph`, `apply_section_page_layout`, `set_section_header`, `set_section_footer`, `set_cell_shading`, `set_cell_margins`, `set_table_width`, `create_styled_table`, `add_heading_paragraph`) in `word_mcp.core` and delegated `core/batch.py` to them so batch and granular tools share identical OOXML cleanup, color guards, section unlinking, and style fallbacks.
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
 

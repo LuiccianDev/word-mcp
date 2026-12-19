@@ -17,6 +17,30 @@ from docx.text.paragraph import Paragraph
 from word_mcp.core.styles import ensure_heading_style
 
 
+def add_heading_paragraph(
+    doc: DocumentType, text: str, level: int = 1
+) -> tuple[Paragraph, dict[str, Any]]:
+    """Add a heading paragraph with style fallback, returning (paragraph, metadata)."""
+    try:
+        ensure_heading_style(doc)
+        paragraph = doc.add_heading(text, level=level)
+        return paragraph, {"heading_text": text, "heading_level": level}
+    except (KeyError, AttributeError):
+        # Fallback for missing styles
+        paragraph = doc.add_paragraph(text)
+        paragraph.style = doc.styles["Normal"]
+        if paragraph.runs:
+            run = paragraph.runs[0]
+            run.bold = True
+            font_sizes = {1: 16, 2: 14}
+            run.font.size = Pt(font_sizes.get(level, 12))
+        return paragraph, {
+            "heading_text": text,
+            "heading_level": level,
+            "fallback_applied": True,
+        }
+
+
 def core_add_heading(doc: DocumentType, text: str, level: int = 1) -> dict[str, Any]:
     """Add a heading to a Word document.
 
@@ -28,19 +52,8 @@ def core_add_heading(doc: DocumentType, text: str, level: int = 1) -> dict[str, 
     Returns:
         dict: Details of the added heading.
     """
-    try:
-        ensure_heading_style(doc)
-        doc.add_heading(text, level=level)
-        return {"heading_text": text, "heading_level": level}
-    except (KeyError, AttributeError):
-        # Fallback for missing styles
-        paragraph = doc.add_paragraph(text)
-        paragraph.style = doc.styles["Normal"]
-        run = paragraph.runs[0]
-        run.bold = True
-        font_sizes = {1: 16, 2: 14}
-        run.font.size = Pt(font_sizes.get(level, 12))
-        return {"heading_text": text, "heading_level": level, "fallback_applied": True}
+    _, metadata = add_heading_paragraph(doc, text, level=level)
+    return metadata
 
 
 def core_add_paragraph(

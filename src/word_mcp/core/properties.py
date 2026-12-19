@@ -7,6 +7,7 @@ This module provides functionality for reading/writing core document properties
 
 from docx.document import Document
 from docx.enum.section import WD_ORIENTATION
+from docx.section import Section
 
 
 def core_get_core_properties(doc: Document) -> dict[str, str | None]:
@@ -60,6 +61,39 @@ def core_set_core_properties(doc: Document, **kwargs: str) -> None:
             setattr(props, key, value)
 
 
+def apply_section_page_layout(
+    section: Section,
+    orientation: str = "portrait",
+    page_size: str = "letter",
+) -> None:
+    """Validate and apply page orientation and size to a document section.
+
+    Args:
+        section: The Word section to configure.
+        orientation: 'portrait' or 'landscape'.
+        page_size: 'letter', 'a4', 'legal', or 'a5'.
+
+    Raises:
+        ValueError: If orientation or page_size is invalid.
+    """
+    from word_mcp.core.presets import resolve_page_size
+
+    orient = orientation.lower()
+    if orient not in ("portrait", "landscape"):
+        raise ValueError("Orientation must be 'portrait' or 'landscape'")
+
+    width, height = resolve_page_size(page_size)
+
+    if orient == "landscape":
+        section.orientation = WD_ORIENTATION.LANDSCAPE
+        section.page_width = max(width, height)
+        section.page_height = min(width, height)
+    else:
+        section.orientation = WD_ORIENTATION.PORTRAIT
+        section.page_width = min(width, height)
+        section.page_height = max(width, height)
+
+
 def core_set_page_layout(
     doc: Document,
     section_idx: int = 0,
@@ -78,25 +112,12 @@ def core_set_page_layout(
         IndexError: If the section index is out of bounds.
         ValueError: If orientation or page_size is not valid.
     """
-    from word_mcp.core.presets import resolve_page_size
-
     sections = doc.sections
     if section_idx < 0 or section_idx >= len(sections):
         raise IndexError(
             f"Section index {section_idx} is out of bounds. Document has {len(sections)} sections."
         )
 
-    section = sections[section_idx]
-    width, height = resolve_page_size(page_size)
-
-    orientation = orientation.lower()
-    if orientation == "landscape":
-        section.orientation = WD_ORIENTATION.LANDSCAPE
-        section.page_width = max(width, height)
-        section.page_height = min(width, height)
-    elif orientation == "portrait":
-        section.orientation = WD_ORIENTATION.PORTRAIT
-        section.page_width = min(width, height)
-        section.page_height = max(width, height)
-    else:
-        raise ValueError("Orientation must be 'portrait' or 'landscape'")
+    apply_section_page_layout(
+        sections[section_idx], orientation=orientation, page_size=page_size
+    )

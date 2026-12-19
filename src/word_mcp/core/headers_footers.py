@@ -6,6 +6,30 @@ in document sections.
 """
 
 from docx.document import Document
+from docx.section import Section, _Footer, _Header
+from docx.text.paragraph import Paragraph
+
+
+def _set_header_footer_text(container: _Header | _Footer, text: str) -> Paragraph:
+    """Unlink a header/footer from previous sections, set its text, and return the paragraph."""
+    container.is_linked_to_previous = False
+    paragraph: Paragraph
+    if len(container.paragraphs) > 0:
+        paragraph = container.paragraphs[0]
+        paragraph.text = text
+        return paragraph
+    paragraph = container.add_paragraph(text)
+    return paragraph
+
+
+def set_section_header(section: Section, text: str) -> Paragraph:
+    """Unlink and set the primary header text for a section, returning its paragraph."""
+    return _set_header_footer_text(section.header, text)
+
+
+def set_section_footer(section: Section, text: str) -> Paragraph:
+    """Unlink and set the primary footer text for a section, returning its paragraph."""
+    return _set_header_footer_text(section.footer, text)
 
 
 def core_set_section_header(
@@ -28,20 +52,7 @@ def core_set_section_header(
             f"Section index {section_idx} is out of bounds. Document has {len(sections)} sections."
         )
 
-    section = sections[section_idx]
-
-    # In python-docx, section.header is the primary header.
-    # To modify first page or even page headers, different properties exist.
-    header = section.header
-
-    # Prevent inherited headers if we're explicitly setting one
-    header.is_linked_to_previous = False
-
-    # Clear existing content and set new text
-    if len(header.paragraphs) > 0:
-        header.paragraphs[0].text = text
-    else:
-        header.add_paragraph(text)
+    set_section_header(sections[section_idx], text)
 
 
 def core_set_section_footer(
@@ -64,13 +75,4 @@ def core_set_section_footer(
             f"Section index {section_idx} is out of bounds. Document has {len(sections)} sections."
         )
 
-    section = sections[section_idx]
-
-    footer = section.footer
-    footer.is_linked_to_previous = False
-
-    # Clear existing content and set new text
-    if len(footer.paragraphs) > 0:
-        footer.paragraphs[0].text = text
-    else:
-        footer.add_paragraph(text)
+    set_section_footer(sections[section_idx], text)

@@ -11,6 +11,7 @@ from docx.document import Document
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
 
@@ -73,6 +74,48 @@ def core_add_bookmark(doc: Document, paragraph_index: int, name: str) -> None:
     paragraph._p.append(bookmark_end)
 
 
+def append_hyperlink_to_paragraph(
+    paragraph: Paragraph,
+    text: str,
+    url: str | None = None,
+    bookmark: str | None = None,
+) -> None:
+    """Append an external or internal bookmark hyperlink run to a paragraph.
+
+    Args:
+        paragraph: The target paragraph to receive the hyperlink.
+        text: The clickable display text.
+        url: External hyperlink URL (validated via ``validate_hyperlink_url``).
+        bookmark: Internal bookmark target name.
+
+    Raises:
+        ValueError: If neither or both of ``url`` and ``bookmark`` are provided,
+            or if ``url`` fails scheme/host validation.
+    """
+    if bool(url) == bool(bookmark):
+        raise ValueError("Must provide exactly one of 'url' or 'bookmark'")
+
+    hyperlink = OxmlElement("w:hyperlink")
+
+    if url:
+        safe_url = validate_hyperlink_url(url)
+        part = paragraph.part
+        r_id = part.relate_to(safe_url, RT.HYPERLINK, is_external=True)
+        hyperlink.set(qn("r:id"), r_id)
+    elif bookmark:
+        bookmark_cleaned = bookmark.replace(" ", "_")
+        hyperlink.set(qn("w:anchor"), bookmark_cleaned)
+
+    new_run = Run(OxmlElement("w:r"), paragraph)
+    new_run.text = text
+    new_run.font.color.rgb = None
+    new_run.font.color.theme_color = 10  # Hyperlink theme color
+    new_run.font.underline = True
+
+    hyperlink.append(new_run._r)
+    paragraph._p.append(hyperlink)
+
+
 def core_add_hyperlink(
     doc: Document,
     paragraph_index: int,
@@ -93,34 +136,4 @@ def core_add_hyperlink(
         raise IndexError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
-
-    if bool(url) == bool(bookmark):
-        raise ValueError("Must provide exactly one of 'url' or 'bookmark'")
-
-    # Create the w:hyperlink tag
-    hyperlink = OxmlElement("w:hyperlink")
-
-    if url:
-        safe_url = validate_hyperlink_url(url)
-        part = paragraph.part
-        r_id = part.relate_to(safe_url, RT.HYPERLINK, is_external=True)
-        hyperlink.set(qn("r:id"), r_id)
-    elif bookmark:
-        # Link to internal bookmark
-        bookmark_cleaned = bookmark.replace(" ", "_")
-        hyperlink.set(qn("w:anchor"), bookmark_cleaned)
-
-    # Create a new run with the text
-    new_run = Run(OxmlElement("w:r"), paragraph)
-    new_run.text = text
-
-    # Optional: styling
-    new_run.font.color.rgb = None
-    new_run.font.color.theme_color = 10  # Hyperlink theme color typically
-    new_run.font.underline = True
-
-    # Append the run xml to the hyperlink xml
-    hyperlink.append(new_run._r)
-
-    # Append the hyperlink to the paragraph xml
-    paragraph._p.append(hyperlink)
+    append_hyperlink_to_paragraph(paragraph, text, url=url, bookmark=bookmark)
