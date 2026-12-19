@@ -43,10 +43,11 @@ This reads `manifest.json` from the current directory and creates a `.mcpb` bund
 
 ## 5. Configuration
 
-The extension exposes a directory configuration field mapped from the manifest:
+The extension exposes a multi-directory configuration field mapped from the manifest:
 
-- **Directory (`WORD_MCP_DIRS`)**: Enter the absolute path to the directory containing your Word documents (e.g., `/Users/username/Documents` or `C:\Users\username\Documents`).
-- All document read, write, and batch operations will be restricted strictly to this designated path and its subdirectories.
+- **Allowed directories (`WORD_MCP_DIRS`)**: Select one or more absolute directory paths containing your Word documents (e.g., `/Users/username/Documents` or `C:\Users\username\Documents`). Multiple selections are passed as a comma-separated list to `WORD_MCP_DIRS`.
+- All document read, write, and batch operations are restricted strictly to the selected directories and their subdirectories.
+- **Tool surface (`WORD_MCP_TOOLS`)**: The MCPB manifest runs the server in default `compound` mode (`WORD_MCP_TOOLS=compound`), exposing 9 tools for lower token overhead.
 
 ---
 
@@ -56,7 +57,9 @@ Once installed:
 
 1. Open a new conversation in Claude Desktop.
 2. Confirm the extension indicator shows **word_mcp** as connected.
-3. Verify that `build_document` and other tools appear in the available tool list.
+3. Verify that all 9 `compound`-mode tools appear in the available tool list:
+   - Single-pass builders: `build_document`, `create_from_markdown`, `batch_add_content`
+   - Domain dispatchers: `word_document`, `word_content`, `word_format`, `word_protection`, `word_footnote`, `word_property`
 4. Issue a test prompt:
    ```text
    Create a document named test.docx with a heading "Test Document" and a short paragraph.
