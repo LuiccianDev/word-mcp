@@ -30,9 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Unified `core_convert_to_pdf` to prioritize LibreOffice headless across Linux, macOS, and Windows, with isolated native Microsoft Word subprocess fallbacks (`osascript` on macOS and PowerShell COM with `try/finally` cleanup on Windows) using atomic temporary staging, `capture_output=True`, `shell=False`, and 60-second timeouts.
 
 ### Removed
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.
+- Removed the unmaintained `docx2pdf` dependency from `pyproject.toml` and `uv.lock`, eliminating transitive `appscript`, `tqdm`, and base-package `colorama` requirements and preventing `stdout` corruption or `SystemExit` crashes during PDF conversion.
 
 ---
 

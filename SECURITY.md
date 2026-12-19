@@ -35,14 +35,14 @@ By default (`./documents`) or via configuration, Word MCP limits document readin
 - `verify_document` checks `.protection` sidecar metadata (and invokes `core_verify_signature` for signed documents), or falls back to `msoffcrypto` container inspection and password verification for password-encrypted `.docx` files. Passing an empty password (`""`) returns verification failure. It does not validate cryptographic OOXML package signatures.
 
 ### 3. Safe Subprocess, Link, and Transport Controls
-- Subprocess invocations (such as LibreOffice headless PDF conversion) use argument lists directly rather than `shell=True`, stage output inside a private `TemporaryDirectory`, and enforce execution timeouts.
+- Subprocess invocations for PDF conversion (LibreOffice headless across Linux, macOS, and Windows, plus isolated native Microsoft Word fallbacks via `osascript` on macOS and PowerShell COM with `try/finally` cleanup on Windows) use argument lists directly with `shell=False`, capture both `stdout` and `stderr` so MCP `stdio` framing is never corrupted, stage output inside a private `TemporaryDirectory` under the destination directory, replace targets atomically via `os.replace`, and enforce a 60-second execution timeout.
 - `core_add_hyperlink` and inline markdown links allow only `http://`, `https://`, and `mailto:` URLs.
 - The server communicates exclusively over local `stdio` and opens no network ports.
 
 ### 4. Known Limitations
 - The `.protection` sidecar is advisory metadata. Microsoft Word does not enforce the `editable_sections` list.
 - Page count is not computed by `get_document_info`; rendering is required for an authoritative value.
-- PDF conversion depends on LibreOffice on Linux and `docx2pdf` on Windows/macOS. Failure is reported as a structured error.
+- PDF conversion does not use `docx2pdf`. It prioritizes LibreOffice headless on Linux, macOS, and Windows, with isolated native Microsoft Word subprocess fallbacks on macOS (`osascript`) and Windows (PowerShell COM). On Linux, LibreOffice is required; missing backends or conversion failures are reported as structured `ConfigurationError` or `DocumentProcessingError` responses.
 
 ---
 
