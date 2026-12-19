@@ -18,7 +18,10 @@ from word_mcp.tools import (
     property_tools,
     protection_tools,
 )
-from word_mcp.tools.compound_tools import register_compound_tools
+from word_mcp.tools.compound_tools import (
+    register_compound_tools,
+    register_typed_tool,
+)
 
 
 _TOOL_MODE_ALIASES: dict[str, str] = {
@@ -60,7 +63,7 @@ def register_all_tools(mcp: FastMCP) -> None:
     destructive = ToolAnnotations(read_only_hint=False, destructive_hint=True)
 
     def _register(tool_fn: Callable[..., Any], annotations: ToolAnnotations) -> None:
-        mcp.tool(annotations=annotations)(tool_fn)
+        register_typed_tool(mcp, tool_fn, annotations=annotations)
 
     def register_read_only(tool_fn: Callable[..., Any]) -> None:
         _register(tool_fn, read_only)

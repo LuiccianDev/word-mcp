@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from word_mcp.core import (
     core_get_core_properties,
     core_set_core_properties,
 )
 from word_mcp.core.document_context import document_context
 from word_mcp.exception import ValidationError
+from word_mcp.models.response_models import (
+    CoreProperties,
+    CorePropertiesResult,
+    DocumentActionResult,
+)
 from word_mcp.tools.format_tools import set_page_layout
 from word_mcp.validation.document_validators import (
     validate_docx_read,
@@ -18,16 +21,26 @@ from word_mcp.validation.document_validators import (
 
 
 @validate_docx_read("filename")
-async def get_core_properties(filename: str) -> dict[str, Any]:
+async def get_core_properties(filename: str) -> CorePropertiesResult:
     """Get the core metadata properties of the document (author, title, etc.)."""
     with document_context(filename, mode="read") as doc:
         props = core_get_core_properties(doc)
 
-    return {
-        "status": "success",
-        "properties": props,
-        "filename": filename,
-    }
+    return CorePropertiesResult(
+        status="success",
+        properties=CoreProperties(
+            author=props["author"],
+            title=props["title"],
+            subject=props["subject"],
+            keywords=props["keywords"],
+            comments=props["comments"],
+            category=props["category"],
+            last_modified_by=props["last_modified_by"],
+            created=props["created"],
+            modified=props["modified"],
+        ),
+        filename=filename,
+    )
 
 
 @validate_docx_write("filename")
@@ -39,7 +52,7 @@ async def set_core_properties(
     keywords: str | None = None,
     comments: str | None = None,
     category: str | None = None,
-) -> dict[str, Any]:
+) -> DocumentActionResult:
     """Set the core metadata properties of the document."""
     kwargs: dict[str, str] = {}
     if author is not None:
@@ -64,11 +77,11 @@ async def set_core_properties(
     with document_context(filename, mode="write") as doc:
         core_set_core_properties(doc, **kwargs)
 
-    return {
-        "status": "success",
-        "message": f"Successfully updated properties: {list(kwargs.keys())}",
-        "filename": filename,
-    }
+    return DocumentActionResult(
+        status="success",
+        message=f"Successfully updated properties: {list(kwargs.keys())}",
+        filename=filename,
+    )
 
 
 __all__ = [

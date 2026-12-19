@@ -8,6 +8,12 @@ single-pass tools (``build_document``, ``create_from_markdown``,
 consolidated into 6 action-dispatched domain tools
 (``word_document``, ``word_content``, ``word_format``, ``word_protection``,
 ``word_footnote``, ``word_property``).
+
+Each compound domain dispatcher is annotated with a Pydantic discriminated union
+(using ``result_type``) covering every action model in its domain,
+``CompoundHelpResult``, and ``OperationError``. Because MCP ``outputSchema``
+requires an object root, FastMCP 4.2.6 wraps union return types in
+``{"result": ...}`` with ``x-fastmcp-wrap-result: true``.
 """
 
 from __future__ import annotations
@@ -17,13 +23,52 @@ import inspect
 import types
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.tools.base import ToolResult, _convert_to_content
+from fastmcp.tools.function_tool import FunctionTool
 from mcp.types import ToolAnnotations
-from pydantic import TypeAdapter, ValidationError as PydanticValidationError
+from pydantic import (
+    BaseModel,
+    Field,
+    TypeAdapter,
+    ValidationError as PydanticValidationError,
+)
 
+from word_mcp.models.response_models import (
+    BatchEditResult,
+    CompoundActionHelp,
+    CompoundHelpResult,
+    CompoundOptionalParam,
+    CopyDocumentResult,
+    CorePropertiesResult,
+    DocumentActionResult,
+    DocumentInfo,
+    DocumentOutline,
+    DocumentTablesResult,
+    DocumentText,
+    EndnoteResult,
+    FootnoteResult,
+    HeadingResult,
+    MergeDocumentsResult,
+    OperationError,
+    OperationResult,
+    PaginatedDocumentList,
+    ParagraphResult,
+    ParagraphTextResult,
+    PDFResult,
+    PictureResult,
+    ProtectionResult,
+    ReadDocumentRangeResult,
+    StyleResult,
+    TableFormatResult,
+    TableOfContentsResult,
+    TableResult,
+    TextFormatResult,
+    TextSearchResult,
+)
 from word_mcp.tools import (
     batch_tools,
     content_tools,
@@ -35,9 +80,108 @@ from word_mcp.tools import (
 )
 
 
-_ToolFn = Callable[..., Awaitable[dict[str, Any]]]
+_ToolFn = Callable[..., Awaitable[BaseModel]]
 _PARAM_ALIASES: dict[str, str] = {"file_path": "filename"}
 _TYPE_ADAPTER_CACHE: dict[Any, TypeAdapter[Any]] = {}
+
+WordDocumentResult = Annotated[
+    OperationResult
+    | CopyDocumentResult
+    | DocumentInfo
+    | DocumentText
+    | DocumentOutline
+    | PaginatedDocumentList
+    | MergeDocumentsResult
+    | ParagraphTextResult
+    | TextSearchResult
+    | PDFResult
+    | ReadDocumentRangeResult
+    | DocumentTablesResult
+    | CompoundHelpResult
+    | OperationError,
+    Field(discriminator="result_type"),
+]
+
+WordContentResult = Annotated[
+    HeadingResult
+    | ParagraphResult
+    | PictureResult
+    | TableResult
+    | OperationResult
+    | TableOfContentsResult
+    | DocumentActionResult
+    | BatchEditResult
+    | CompoundHelpResult
+    | OperationError,
+    Field(discriminator="result_type"),
+]
+
+WordFormatResult = Annotated[
+    TextFormatResult
+    | StyleResult
+    | TableFormatResult
+    | DocumentActionResult
+    | CompoundHelpResult
+    | OperationError,
+    Field(discriminator="result_type"),
+]
+
+WordProtectionResult = Annotated[
+    ProtectionResult | CompoundHelpResult | OperationError,
+    Field(discriminator="result_type"),
+]
+
+WordFootnoteResult = Annotated[
+    FootnoteResult
+    | EndnoteResult
+    | OperationResult
+    | CompoundHelpResult
+    | OperationError,
+    Field(discriminator="result_type"),
+]
+
+WordPropertyResult = Annotated[
+    CorePropertiesResult | DocumentActionResult | CompoundHelpResult | OperationError,
+    Field(discriminator="result_type"),
+]
+
+
+class WordMcpFunctionTool(FunctionTool):
+    """FunctionTool preserving canonical OperationError payloads across typed tools."""
+
+    def convert_result(self, raw_value: Any) -> ToolResult:
+        if isinstance(raw_value, OperationError):
+            exclude = {"details"} if raw_value.details is None else set()
+            payload = raw_value.model_dump(mode="json", exclude=exclude)
+            wrap_result = bool(
+                self.output_schema and self.output_schema.get("x-fastmcp-wrap-result")
+            )
+            structured: dict[str, Any] = {"result": payload} if wrap_result else payload
+            return ToolResult(
+                content=_convert_to_content(payload),
+                structured_content=structured,
+                meta={"fastmcp": {"wrap_result": True}} if wrap_result else None,
+            )
+        return super().convert_result(raw_value)
+
+
+def register_typed_tool(
+    mcp: FastMCP,
+    tool_fn: Callable[..., Any],
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    annotations: ToolAnnotations | None = None,
+) -> None:
+    """Register a typed tool function using WordMcpFunctionTool."""
+    mcp.add_tool(
+        WordMcpFunctionTool.from_function(
+            tool_fn,
+            name=name,
+            description=description,
+            annotations=annotations,
+        )
+    )
 
 
 def _format_type_name(annotation: Any) -> str:
@@ -158,6 +302,17 @@ class ActionSpec:
             "optional": dict(self.optional),
         }
 
+    def to_help_model(self) -> CompoundActionHelp:
+        """Render complete schema metadata as a typed CompoundActionHelp model."""
+        return CompoundActionHelp(
+            description=self.description,
+            required=dict(self.required),
+            optional={
+                name: CompoundOptionalParam(type=spec["type"], default=spec["default"])
+                for name, spec in self.optional.items()
+            },
+        )
+
     def bind_and_validate(
         self, group: str, raw_params: dict[str, Any] | None
     ) -> dict[str, Any]:
@@ -235,6 +390,7 @@ class CompoundGroupSpec:
     summary: str
     annotations: ToolAnnotations
     actions: dict[str, _ToolFn]
+    return_type: Any
 
 
 _ACTION_SPEC_CACHE: dict[tuple[str, _ToolFn], ActionSpec] = {}
@@ -268,26 +424,27 @@ def _help_actions_payload(
     names: list[str],
     *,
     include_hint: bool = False,
-) -> dict[str, Any]:
-    """Assemble help schema payload for a list of action names."""
-    payload: dict[str, Any] = {
-        "tool": group,
-        "actions": {
-            name: _get_action_spec(name, actions[name]).to_help_dict() for name in names
+) -> CompoundHelpResult:
+    """Assemble typed help schema payload for a list of action names."""
+    return CompoundHelpResult(
+        tool=group,
+        actions={
+            name: _get_action_spec(name, actions[name]).to_help_model()
+            for name in names
         },
-        "aliases": dict(_PARAM_ALIASES),
-    }
-    if include_hint:
-        payload["hint"] = (
+        aliases=dict(_PARAM_ALIASES),
+        hint=(
             "Pass action='<name>' with the required params above, "
             "or filter with params={'action': '<name>'}."
-        )
-    return payload
+            if include_hint
+            else None
+        ),
+    )
 
 
 def _handle_help(
     group: str, actions: dict[str, _ToolFn], params: dict[str, Any] | None
-) -> dict[str, Any]:
+) -> CompoundHelpResult:
     """Return full parameter schemas for all actions in one call, or inspect one action."""
     if params and "action" in params:
         target = params["action"]
@@ -301,11 +458,14 @@ def _handle_help(
             raise ToolError(
                 f"Unknown action '{target}' for {group}.{suggestion} Valid: {valid}"
             )
-        return {
-            "tool": group,
-            "action": target,
-            **_get_action_spec(target, actions[target]).to_help_dict(),
-        }
+        action_help = _get_action_spec(target, actions[target]).to_help_model()
+        return CompoundHelpResult(
+            tool=group,
+            action=target,
+            description=action_help.description,
+            required=action_help.required,
+            optional=action_help.optional,
+        )
 
     if params and "actions" in params:
         subset = params["actions"]
@@ -328,7 +488,7 @@ async def _dispatch(
     actions: dict[str, _ToolFn],
     action: str,
     params: dict[str, Any] | None,
-) -> dict[str, Any]:
+) -> BaseModel:
     """Validate action/params against cached ActionSpec and invoke the handler."""
     validated_params = _require_params_dict(group, action, params)
     if action == "help":
@@ -415,36 +575,42 @@ _GROUP_SPECS: tuple[CompoundGroupSpec, ...] = (
         summary="Document lifecycle, inspection, search, merge, and PDF export.",
         annotations=_WRITE_ANNOTATIONS,
         actions=_DOCUMENT_ACTIONS,
+        return_type=WordDocumentResult,
     ),
     CompoundGroupSpec(
         name="word_content",
         summary="Add, update, search/replace, or delete document content.",
         annotations=_DESTRUCTIVE_ANNOTATIONS,
         actions=_CONTENT_ACTIONS,
+        return_type=WordContentResult,
     ),
     CompoundGroupSpec(
         name="word_format",
         summary="Format text, tables, styles, headers, and footers.",
         annotations=_WRITE_ANNOTATIONS,
         actions=_FORMAT_ACTIONS,
+        return_type=WordFormatResult,
     ),
     CompoundGroupSpec(
         name="word_protection",
         summary="Encrypt, unprotect, restrict editing, add signature marker, or verify.",
         annotations=_WRITE_ANNOTATIONS,
         actions=_PROTECTION_ACTIONS,
+        return_type=WordProtectionResult,
     ),
     CompoundGroupSpec(
         name="word_footnote",
         summary="Add footnotes/endnotes, convert footnotes, or style notes.",
         annotations=_WRITE_ANNOTATIONS,
         actions=_FOOTNOTE_ACTIONS,
+        return_type=WordFootnoteResult,
     ),
     CompoundGroupSpec(
         name="word_property",
         summary="Read/update core document properties and page layout.",
         annotations=_WRITE_ANNOTATIONS,
         actions=_PROPERTY_ACTIONS,
+        return_type=WordPropertyResult,
     ),
 )
 
@@ -459,26 +625,33 @@ def _build_group_description(spec: CompoundGroupSpec) -> str:
 
 
 def _make_group_tool(spec: CompoundGroupSpec) -> _ToolFn:
-    """Build a bound FastMCP dispatcher coroutine for one compound domain."""
+    """Build a bound FastMCP dispatcher coroutine with a domain discriminated union return type."""
 
     async def _group_tool(
         action: str, params: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+    ) -> BaseModel:
         return await _dispatch(spec.name, spec.actions, action, params)
 
     _group_tool.__name__ = spec.name
+    _group_tool.__annotations__["return"] = spec.return_type
     return _group_tool
 
 
 def register_compound_tools(mcp: FastMCP) -> None:
     """Register the 9-tool hybrid compound surface on the FastMCP server."""
-    mcp.tool(annotations=_WRITE_ANNOTATIONS)(batch_tools.build_document)
-    mcp.tool(annotations=_WRITE_ANNOTATIONS)(batch_tools.create_from_markdown)
-    mcp.tool(annotations=_WRITE_ANNOTATIONS)(batch_tools.batch_add_content)
+    register_typed_tool(mcp, batch_tools.build_document, annotations=_WRITE_ANNOTATIONS)
+    register_typed_tool(
+        mcp, batch_tools.create_from_markdown, annotations=_WRITE_ANNOTATIONS
+    )
+    register_typed_tool(
+        mcp, batch_tools.batch_add_content, annotations=_WRITE_ANNOTATIONS
+    )
 
     for group_spec in _GROUP_SPECS:
-        mcp.tool(
+        register_typed_tool(
+            mcp,
+            _make_group_tool(group_spec),
             name=group_spec.name,
             annotations=group_spec.annotations,
             description=_build_group_description(group_spec),
-        )(_make_group_tool(group_spec))
+        )

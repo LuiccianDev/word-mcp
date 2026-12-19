@@ -23,8 +23,8 @@ def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
 async def test_add_bookmark(temp_docx_file: str) -> None:
     """Test adding a bookmark."""
     result = await content_tools.add_bookmark(temp_docx_file, 0, "TestMark")
-    assert result["status"] == "success", result.get("message", "Unknown error")
-    assert "TestMark" in result["message"]
+    assert result.status == "success", result.message
+    assert "TestMark" in result.message
 
 
 @pytest.mark.asyncio
@@ -33,7 +33,7 @@ async def test_add_hyperlink_url(temp_docx_file: str) -> None:
     result = await content_tools.add_hyperlink(
         temp_docx_file, 0, "Google", url="https://google.com"
     )
-    assert result["status"] == "success", result.get("message", "Unknown error")
+    assert result.status == "success", result.message
 
 
 @pytest.mark.asyncio
@@ -43,7 +43,7 @@ async def test_add_hyperlink_bookmark(temp_docx_file: str) -> None:
     result = await content_tools.add_hyperlink(
         temp_docx_file, 0, "Go to mark", bookmark="TestMark"
     )
-    assert result["status"] == "success", result.get("message", "Unknown error")
+    assert result.status == "success", result.message
 
 
 @pytest.mark.asyncio
@@ -52,5 +52,5 @@ async def test_add_hyperlink_invalid_args(temp_docx_file: str) -> None:
     result = await content_tools.add_hyperlink(
         temp_docx_file, 0, "Text", url="http", bookmark="mark"
     )
-    assert result["status"] == "error"
-    assert "exactly one" in result["message"]
+    assert result.status == "error"
+    assert "exactly one" in result.message

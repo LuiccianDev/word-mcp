@@ -5,6 +5,8 @@ This document provides a comprehensive reference for all tools available in the 
 > **Note:** Tool names are descriptive and do not use a namespace prefix (for example, `create_document`).
 >
 > **Compound Mode (Default):** By default (`WORD_MCP_TOOLS=compound`), the server exposes 9 tools (`build_document`, `create_from_markdown`, `batch_add_content`, `word_document`, `word_content`, `word_format`, `word_protection`, `word_footnote`, `word_property`) to minimize context overhead. Calling any of the 6 domain tools with `action="help"` returns full `required` and `optional` parameter schemas for all actions in that domain in a single call (or pass `params={"action": "<name>"}` to inspect one action), and `file_path` is automatically normalized to `filename`. Set `WORD_MCP_TOOLS=full` (or `granular`) to register all 40 individual tools below. Context-efficient compound actions include `word_document` (`read_range`, `get_tables`) and `word_content` (`batch_edit`).
+>
+> **Structured Output Contract:** All tools return concrete Pydantic response models so MCP clients receive full `outputSchema` definitions instead of generic objects. In `full` mode (and for the 3 top-level batch tools in `compound` mode), `structured_content` is returned unwrapped at the top level. Because the 6 domain dispatchers in `compound` mode return per-domain discriminated unions (using `result_type`), FastMCP wraps their `structured_content` in `{"result": ...}` and advertises `"x-fastmcp-wrap-result": true` in `outputSchema`.
 
 ## Table of Contents
 
@@ -28,7 +30,7 @@ These high-performance tools generate or modify documents in **1 single MCP call
 ### `build_document`
 
 ```python
-build_document(filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, orientation: str | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[dict[str, typing.Any]] | None = None, page_size: str | None = None) -> dict[str, typing.Any]
+build_document(filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, orientation: str | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[dict[str, typing.Any]] | None = None, page_size: str | None = None) -> word_mcp.models.response_models.BuildDocumentResult
 ```
 
 Build a complete, professionally styled Word document in a single tool call with typography, margins, headers, footers, page numbers, headings, paragraphs, and tables.
@@ -70,7 +72,7 @@ Build a complete, professionally styled Word document in a single tool call with
 ### `create_from_markdown`
 
 ```python
-create_from_markdown(markdown_content: str, filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: str | None = None) -> dict[str, typing.Any]
+create_from_markdown(markdown_content: str, filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: str | None = None) -> word_mcp.models.response_models.BuildDocumentResult
 ```
 
 Quickly draft and format a Word document from structured markdown text in a single pass.
@@ -102,7 +104,7 @@ Quickly draft and format a Word document from structured markdown text in a sing
 ### `batch_add_content`
 
 ```python
-batch_add_content(elements: list[dict[str, typing.Any]], filename: str | None = None, file_path: str | None = None) -> dict[str, typing.Any]
+batch_add_content(elements: list[dict[str, typing.Any]], filename: str | None = None, file_path: str | None = None) -> word_mcp.models.response_models.BuildDocumentResult
 ```
 
 Append multiple structured elements (headings, paragraphs, tables, lists) to an existing Word document in 1 call without reloading between steps.
@@ -123,7 +125,7 @@ Append multiple structured elements (headings, paragraphs, tables, lists) to an 
 ### `create_document`
 
 ```python
-create_document(filename: str, title: str | None = None, author: str | None = None) -> dict[str, typing.Any]
+create_document(filename: str, title: str | None = None, author: str | None = None) -> word_mcp.models.response_models.OperationResult
 ```
 
 Create a new Word document with optional metadata.
@@ -143,7 +145,7 @@ Create a new Word document with optional metadata.
 ### `copy_document`
 
 ```python
-copy_document(source_filename: str, destination_filename: str | None = None) -> dict[str, typing.Any]
+copy_document(source_filename: str, destination_filename: str | None = None) -> word_mcp.models.response_models.CopyDocumentResult
 ```
 
 Create a copy of an existing Word document.
@@ -162,7 +164,7 @@ Create a copy of an existing Word document.
 ### `get_document_info`
 
 ```python
-get_document_info(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_info(filename: str, response_format: str = 'markdown') -> word_mcp.models.response_models.DocumentInfo
 ```
 
 Get metadata and properties of a Word document.
@@ -181,7 +183,7 @@ Get metadata and properties of a Word document.
 ### `get_document_text`
 
 ```python
-get_document_text(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_text(filename: str, response_format: str = 'markdown') -> word_mcp.models.response_models.DocumentText
 ```
 
 Extract all text from a Word document.
@@ -200,7 +202,7 @@ Extract all text from a Word document.
 ### `get_document_outline`
 
 ```python
-get_document_outline(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_outline(filename: str, response_format: str = 'markdown') -> word_mcp.models.response_models.DocumentOutline
 ```
 
 Get the structure/outline of a Word document including paragraphs and tables.
@@ -219,7 +221,7 @@ Get the structure/outline of a Word document including paragraphs and tables.
 ### `list_available_documents`
 
 ```python
-list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20, response_format: str = 'markdown') -> dict[str, typing.Any]
+list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20, response_format: str = 'markdown') -> word_mcp.models.response_models.PaginatedDocumentList
 ```
 
 List all .docx files in the specified or allowed directories with pagination support. Only top-level `.docx` files in allowed directories are scanned.
@@ -244,7 +246,7 @@ List all .docx files in the specified or allowed directories with pagination sup
 ### `merge_documents`
 
 ```python
-merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True, response_format: str = 'markdown') -> dict[str, typing.Any]
+merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True, response_format: str = 'markdown') -> word_mcp.models.response_models.MergeDocumentsResult
 ```
 
 Merge multiple Word documents into a single document.
@@ -267,7 +269,7 @@ Merge multiple Word documents into a single document.
 ### `add_paragraph`
 
 ```python
-add_paragraph(filename: str, text: str, style: str | None = None) -> dict[str, typing.Any]
+add_paragraph(filename: str, text: str, style: str | None = None) -> word_mcp.models.response_models.ParagraphResult
 ```
 
 Add a paragraph to a Word document.
@@ -287,7 +289,7 @@ Add a paragraph to a Word document.
 ### `add_heading`
 
 ```python
-add_heading(filename: str, text: str, level: int = 1) -> dict[str, typing.Any]
+add_heading(filename: str, text: str, level: int = 1) -> word_mcp.models.response_models.HeadingResult
 ```
 
 Add a heading to a Word document.
@@ -307,7 +309,7 @@ Add a heading to a Word document.
 ### `add_page_break`
 
 ```python
-add_page_break(filename: str) -> dict[str, typing.Any]
+add_page_break(filename: str) -> word_mcp.models.response_models.OperationResult
 ```
 
 Add a page break to a Word document.
@@ -325,7 +327,7 @@ Add a page break to a Word document.
 ### `add_picture`
 
 ```python
-add_picture(filename: str, image_path: str, width: float | None = None) -> dict[str, typing.Any]
+add_picture(filename: str, image_path: str, width: float | None = None) -> word_mcp.models.response_models.PictureResult
 ```
 
 Add an image to a Word document.
@@ -345,7 +347,7 @@ Add an image to a Word document.
 ### `add_table`
 
 ```python
-add_table(filename: str, rows: int, cols: int, data: list[list[typing.Any]] | None = None) -> dict[str, typing.Any]
+add_table(filename: str, rows: int, cols: int, data: list[list[typing.Any]] | None = None) -> word_mcp.models.response_models.TableResult
 ```
 
 Add a table to a Word document.
@@ -366,7 +368,7 @@ Add a table to a Word document.
 ### `add_table_of_contents`
 
 ```python
-add_table_of_contents(filename: str, title: str = 'Table of Contents', max_level: int = 3) -> dict[str, typing.Any]
+add_table_of_contents(filename: str, title: str = 'Table of Contents', max_level: int = 3) -> word_mcp.models.response_models.TableOfContentsResult
 ```
 
 Add a table of contents to a Word document based on heading styles.
@@ -386,7 +388,7 @@ Add a table of contents to a Word document based on heading styles.
 ### `delete_paragraph`
 
 ```python
-delete_paragraph(filename: str, paragraph_index: int) -> dict[str, typing.Any]
+delete_paragraph(filename: str, paragraph_index: int) -> word_mcp.models.response_models.OperationResult
 ```
 
 Delete a paragraph from a Word document by index.
@@ -405,7 +407,7 @@ Delete a paragraph from a Word document by index.
 ### `search_and_replace`
 
 ```python
-search_and_replace(filename: str, find_text: str, replace_text: str) -> dict[str, typing.Any]
+search_and_replace(filename: str, find_text: str, replace_text: str) -> word_mcp.models.response_models.OperationResult
 ```
 
 Search for text and replace all occurrences in a Word document.
@@ -427,7 +429,7 @@ Search for text and replace all occurrences in a Word document.
 ### `format_text`
 
 ```python
-format_text(filename: str, paragraph_index: int, start_pos: int, end_pos: int, bold: bool | None = None, italic: bool | None = None, underline: bool | None = None, color: str | None = None, font_size: int | None = None, font_name: str | None = None) -> dict[str, typing.Any]
+format_text(filename: str, paragraph_index: int, start_pos: int, end_pos: int, bold: bool | None = None, italic: bool | None = None, underline: bool | None = None, color: str | None = None, font_size: int | None = None, font_name: str | None = None) -> word_mcp.models.response_models.TextFormatResult
 ```
 
 Format a specific range of text within a paragraph.
@@ -454,7 +456,7 @@ Format a specific range of text within a paragraph.
 ### `create_custom_style`
 
 ```python
-create_custom_style(filename: str, style_name: str, bold: bool | None = None, italic: bool | None = None, font_size: int | None = None, font_name: str | None = None, color: str | None = None, base_style: str | None = None) -> dict[str, typing.Any]
+create_custom_style(filename: str, style_name: str, bold: bool | None = None, italic: bool | None = None, font_size: int | None = None, font_name: str | None = None, color: str | None = None, base_style: str | None = None) -> word_mcp.models.response_models.StyleResult
 ```
 
 Create a custom style in a Word document.
@@ -479,7 +481,7 @@ Create a custom style in a Word document.
 ### `format_table`
 
 ```python
-format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: str | None = None, shading: list[list[str]] | None = None) -> dict[str, typing.Any]
+format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: str | None = None, shading: list[list[str]] | None = None) -> word_mcp.models.response_models.TableFormatResult
 ```
 
 Format a table with borders, shading, and structure options.
@@ -503,7 +505,7 @@ Format a table with borders, shading, and structure options.
 ### `protect_document`
 
 ```python
-protect_document(filename: str, password: str) -> dict[str, typing.Any]
+protect_document(filename: str, password: str) -> word_mcp.models.response_models.ProtectionResult
 ```
 
 Add password protection to a Word document using encryption.
@@ -522,7 +524,7 @@ Add password protection to a Word document using encryption.
 ### `unprotect_document`
 
 ```python
-unprotect_document(filename: str, password: str) -> dict[str, typing.Any]
+unprotect_document(filename: str, password: str) -> word_mcp.models.response_models.ProtectionResult
 ```
 
 Remove password protection from a Word document.
@@ -541,7 +543,7 @@ Remove password protection from a Word document.
 ### `add_restricted_editing`
 
 ```python
-add_restricted_editing(filename: str, password: str, editable_sections: list[str]) -> dict[str, typing.Any]
+add_restricted_editing(filename: str, password: str, editable_sections: list[str]) -> word_mcp.models.response_models.ProtectionResult
 ```
 
 Add restricted editing to allow editing only in specified sections.
@@ -561,7 +563,7 @@ Add restricted editing to allow editing only in specified sections.
 ### `add_digital_signature`
 
 ```python
-add_digital_signature(filename: str, signer_name: str, reason: str | None = None) -> dict[str, typing.Any]
+add_digital_signature(filename: str, signer_name: str, reason: str | None = None) -> word_mcp.models.response_models.ProtectionResult
 ```
 
 Add a digital signature to a Word document. Writes a visible signature block and stores a SHA-256 content hash in the sidecar; it is not a cryptographic signature and does not verify signer identity.
@@ -581,7 +583,7 @@ Add a digital signature to a Word document. Writes a visible signature block and
 ### `verify_document`
 
 ```python
-verify_document(filename: str, password: str | None = None) -> dict[str, typing.Any]
+verify_document(filename: str, password: str | None = None) -> word_mcp.models.response_models.ProtectionResult
 ```
 
 Verify document protection and/or digital signature. It reads the sidecar file only.
@@ -602,7 +604,7 @@ Verify document protection and/or digital signature. It reads the sidecar file o
 ### `add_footnote_to_document`
 
 ```python
-add_footnote_to_document(filename: str, paragraph_index: int, footnote_text: str) -> dict[str, typing.Any]
+add_footnote_to_document(filename: str, paragraph_index: int, footnote_text: str) -> word_mcp.models.response_models.FootnoteResult
 ```
 
 Add a footnote to a specific paragraph in a Word document.
@@ -622,7 +624,7 @@ Add a footnote to a specific paragraph in a Word document.
 ### `add_endnote_to_document`
 
 ```python
-add_endnote_to_document(filename: str, paragraph_index: int, endnote_text: str) -> dict[str, typing.Any]
+add_endnote_to_document(filename: str, paragraph_index: int, endnote_text: str) -> word_mcp.models.response_models.EndnoteResult
 ```
 
 Add an endnote to a specific paragraph in a Word document.
@@ -642,7 +644,7 @@ Add an endnote to a specific paragraph in a Word document.
 ### `convert_footnotes_to_endnotes_in_document`
 
 ```python
-convert_footnotes_to_endnotes_in_document(filename: str) -> dict[str, typing.Any]
+convert_footnotes_to_endnotes_in_document(filename: str) -> word_mcp.models.response_models.OperationResult
 ```
 
 Convert all footnotes to endnotes in a Word document.
@@ -660,7 +662,7 @@ Convert all footnotes to endnotes in a Word document.
 ### `customize_footnote_style`
 
 ```python
-customize_footnote_style(filename: str, numbering_format: str = '1, 2, 3', start_number: int = 1, font_name: str | None = None, font_size: int | None = None) -> dict[str, typing.Any]
+customize_footnote_style(filename: str, numbering_format: str = '1, 2, 3', start_number: int = 1, font_name: str | None = None, font_size: int | None = None) -> word_mcp.models.response_models.OperationResult
 ```
 
 Customize the appearance of footnotes in a Word document.
@@ -684,7 +686,7 @@ Customize the appearance of footnotes in a Word document.
 ### `get_paragraph_text_from_document`
 
 ```python
-get_paragraph_text_from_document(filename: str, paragraph_index: int) -> dict[str, typing.Any]
+get_paragraph_text_from_document(filename: str, paragraph_index: int) -> word_mcp.models.response_models.ParagraphTextResult
 ```
 
 Get text from a specific paragraph in a Word document.
@@ -703,7 +705,7 @@ Get text from a specific paragraph in a Word document.
 ### `find_text_in_document`
 
 ```python
-find_text_in_document(filename: str, text_to_find: str, match_case: bool = True, whole_word: bool = False) -> dict[str, typing.Any]
+find_text_in_document(filename: str, text_to_find: str, match_case: bool = True, whole_word: bool = False) -> word_mcp.models.response_models.TextSearchResult
 ```
 
 Search for text in a Word document and return matching locations.
@@ -724,7 +726,7 @@ Search for text in a Word document and return matching locations.
 ### `convert_to_pdf`
 
 ```python
-convert_to_pdf(filename: str, output_filename: str | None = None) -> dict[str, typing.Any]
+convert_to_pdf(filename: str, output_filename: str | None = None) -> word_mcp.models.response_models.PDFResult
 ```
 
 Convert a Word document to PDF format.
@@ -745,7 +747,7 @@ Convert a Word document to PDF format.
 ### `add_header`
 
 ```python
-add_header(filename: str, text: str, section_index: int = 0) -> dict[str, typing.Any]
+add_header(filename: str, text: str, section_index: int = 0) -> word_mcp.models.response_models.DocumentActionResult
 ```
 
 Add or update the primary header of a specific section in the document.
@@ -765,7 +767,7 @@ Add or update the primary header of a specific section in the document.
 ### `add_footer`
 
 ```python
-add_footer(filename: str, text: str, section_index: int = 0) -> dict[str, typing.Any]
+add_footer(filename: str, text: str, section_index: int = 0) -> word_mcp.models.response_models.DocumentActionResult
 ```
 
 Add or update the primary footer of a specific section in the document.
@@ -787,7 +789,7 @@ Add or update the primary footer of a specific section in the document.
 ### `add_hyperlink`
 
 ```python
-add_hyperlink(filename: str, paragraph_index: int, text: str, url: str | None = None, bookmark: str | None = None) -> dict[str, typing.Any]
+add_hyperlink(filename: str, paragraph_index: int, text: str, url: str | None = None, bookmark: str | None = None) -> word_mcp.models.response_models.DocumentActionResult
 ```
 
 Add a hyperlink to a specific paragraph.
@@ -809,7 +811,7 @@ Add a hyperlink to a specific paragraph.
 ### `add_bookmark`
 
 ```python
-add_bookmark(filename: str, paragraph_index: int, name: str) -> dict[str, typing.Any]
+add_bookmark(filename: str, paragraph_index: int, name: str) -> word_mcp.models.response_models.DocumentActionResult
 ```
 
 Add a bookmark to a specific paragraph to enable internal linking.
@@ -831,7 +833,7 @@ Add a bookmark to a specific paragraph to enable internal linking.
 ### `get_core_properties`
 
 ```python
-get_core_properties(filename: str) -> dict[str, typing.Any]
+get_core_properties(filename: str) -> word_mcp.models.response_models.CorePropertiesResult
 ```
 
 Get the core metadata properties of the document (author, title, etc.).
@@ -849,7 +851,7 @@ Get the core metadata properties of the document (author, title, etc.).
 ### `set_core_properties`
 
 ```python
-set_core_properties(filename: str, author: str | None = None, title: str | None = None, subject: str | None = None, keywords: str | None = None, comments: str | None = None, category: str | None = None) -> dict[str, typing.Any]
+set_core_properties(filename: str, author: str | None = None, title: str | None = None, subject: str | None = None, keywords: str | None = None, comments: str | None = None, category: str | None = None) -> word_mcp.models.response_models.DocumentActionResult
 ```
 
 Set the core metadata properties of the document.
@@ -873,7 +875,7 @@ Set the core metadata properties of the document.
 ### `set_page_layout`
 
 ```python
-set_page_layout(filename: str, section_index: int = 0, orientation: str = 'portrait', page_size: str = 'letter') -> dict[str, typing.Any]
+set_page_layout(filename: str, section_index: int = 0, orientation: str = 'portrait', page_size: str = 'letter') -> word_mcp.models.response_models.DocumentActionResult
 ```
 
 Set the page layout orientation (portrait or landscape) for a specific section.

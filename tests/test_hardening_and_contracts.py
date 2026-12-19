@@ -13,6 +13,7 @@ from fastmcp.exceptions import ToolError
 from PIL import Image
 
 from word_mcp.core.document_context import atomic_write_target, document_context
+from word_mcp.models.response_models import OperationError
 from word_mcp.server import create_server
 from word_mcp.tools import (
     batch_tools,
@@ -24,22 +25,31 @@ from word_mcp.tools import (
 
 
 def _assert_canonical_error(
-    payload: dict[str, Any],
+    payload: object,
     *,
     error_type: str,
     recoverable: bool,
 ) -> None:
-    assert payload["status"] == "error"
-    assert payload["error_type"] == error_type
-    assert payload["recoverable"] is recoverable
-    assert isinstance(payload["message"], str) and payload["message"]
-    assert isinstance(payload["suggestion"], str) and payload["suggestion"]
+    assert isinstance(payload, OperationError)
+    assert payload.status == "error"
+    assert payload.error_type == error_type
+    assert payload.recoverable is recoverable
+    assert isinstance(payload.message, str) and payload.message
+    assert isinstance(payload.suggestion, str) and payload.suggestion
 
 
 async def _call_tool(server: Any, name: str, arguments: dict[str, Any]) -> Any:
     result = await server.call_tool(name, arguments)
     if hasattr(result, "structured_content") and result.structured_content is not None:
-        return result.structured_content
+        payload = result.structured_content
+        meta = getattr(result, "meta", None) or {}
+        if (
+            isinstance(payload, dict)
+            and meta.get("fastmcp", {}).get("wrap_result")
+            and "result" in payload
+        ):
+            return payload["result"]
+        return payload
     return result
 
 
@@ -66,7 +76,8 @@ async def test_sandbox_enforced_across_primary_and_secondary_paths(
     _assert_canonical_error(
         read_res, error_type="security_violation", recoverable=False
     )
-    assert "WORD_MCP_DIRS" in read_res["suggestion"]
+    assert isinstance(read_res, OperationError)
+    assert read_res.suggestion is not None and "WORD_MCP_DIRS" in read_res.suggestion
 
     traversal_res = await document_tools.get_document_text(
         str(allowed_dir / ".." / "outside" / "secret.docx")
@@ -134,8 +145,8 @@ async def test_list_available_documents_scopes_to_requested_directory(
     monkeypatch.setenv("WORD_MCP_DIRS", f"{dir_a},{dir_b}")
 
     scoped = await document_tools.list_available_documents(directory=str(dir_b))
-    assert scoped["status"] == "success"
-    assert [doc["name"] for doc in scoped["documents"]] == ["beta.docx"]
+    assert scoped.status == "success"
+    assert [doc.name for doc in scoped.documents] == ["beta.docx"]
 
 
 @pytest.mark.asyncio
@@ -178,9 +189,9 @@ async def test_unified_operation_error_shape_across_tools(tmp_path: Path) -> Non
         file_path=str(tmp_path / "subdir" / "alias_no_ext"),
         elements=[{"type": "paragraph", "text": "Normalized"}],
     )
-    assert rel_alias["status"] == "success"
-    assert rel_alias["filename"].endswith("alias_no_ext.docx")
-    assert Path(rel_alias["filename"]).is_file()
+    assert rel_alias.status == "success"
+    assert rel_alias.filename.endswith("alias_no_ext.docx")
+    assert Path(rel_alias.filename).is_file()
 
 
 @pytest.mark.asyncio
@@ -203,17 +214,17 @@ async def test_read_tools_open_document_only_once(tmp_path: Path) -> None:
         "word_mcp.core.document_context.Document", side_effect=counting_document
     ):
         text_res = await document_tools.get_document_text(str(doc_path))
-        assert text_res["status"] == "success"
+        assert text_res.status == "success"
         assert open_count == 1
 
         open_count = 0
         outline_res = await document_tools.get_document_outline(str(doc_path))
-        assert len(outline_res["paragraphs"]) == 2
+        assert len(outline_res.paragraphs) == 2
         assert open_count == 1
 
         open_count = 0
         range_res = await document_tools.read_document_range(str(doc_path))
-        assert range_res["status"] == "success"
+        assert range_res.status == "success"
         assert open_count == 1
 
 
@@ -256,35 +267,35 @@ async def test_verify_document_on_unprotected_and_encrypted_docx(
     doc.save(doc_path)
 
     plain_verify = await protection_tools.verify_document(str(doc_path))
-    assert plain_verify["status"] == "success"
-    assert plain_verify["success"] is False
+    assert plain_verify.status == "success"
+    assert plain_verify.success is False
 
     enc_res = await protection_tools.protect_document(str(doc_path), "s3cr3t")
-    assert enc_res["status"] == "success"
-    assert enc_res["success"] is True
+    assert enc_res.status == "success"
+    assert enc_res.success is True
 
     enc_verify_no_pw = await protection_tools.verify_document(str(doc_path))
-    assert enc_verify_no_pw["status"] == "success"
-    assert enc_verify_no_pw["success"] is True
+    assert enc_verify_no_pw.status == "success"
+    assert enc_verify_no_pw.success is True
 
     enc_verify_bad_pw = await protection_tools.verify_document(
         str(doc_path), password="wrong"
     )
-    assert enc_verify_bad_pw["status"] == "success"
-    assert enc_verify_bad_pw["success"] is False
+    assert enc_verify_bad_pw.status == "success"
+    assert enc_verify_bad_pw.success is False
 
     enc_verify_ok = await protection_tools.verify_document(
         str(doc_path), password="s3cr3t"
     )
-    assert enc_verify_ok["status"] == "success"
-    assert enc_verify_ok["success"] is True
+    assert enc_verify_ok.status == "success"
+    assert enc_verify_ok.success is True
 
     bad_unprotect = await protection_tools.unprotect_document(str(doc_path), "wrong")
     _assert_canonical_error(bad_unprotect, error_type="validation", recoverable=False)
 
     ok_unprotect = await protection_tools.unprotect_document(str(doc_path), "s3cr3t")
-    assert ok_unprotect["status"] == "success"
-    assert ok_unprotect["success"] is True
+    assert ok_unprotect.status == "success"
+    assert ok_unprotect.success is True
 
 
 @pytest.mark.asyncio
@@ -464,8 +475,8 @@ async def test_protection_empty_password_signature_tamper_and_sidecar_hardening(
     await protection_tools.protect_document(str(enc_doc), "TopSecret1!")
 
     empty_enc = await protection_tools.verify_document(str(enc_doc), password="")
-    assert empty_enc["status"] == "success"
-    assert empty_enc["success"] is False
+    assert empty_enc.status == "success"
+    assert empty_enc.success is False
 
     restricted_doc = tmp_path / "restricted.docx"
     Document().save(restricted_doc)
@@ -475,8 +486,8 @@ async def test_protection_empty_password_signature_tamper_and_sidecar_hardening(
     empty_restr = await protection_tools.verify_document(
         str(restricted_doc), password=""
     )
-    assert empty_restr["status"] == "success"
-    assert empty_restr["success"] is False
+    assert empty_restr.status == "success"
+    assert empty_restr.success is False
 
     ok_remove, msg_remove = remove_protection_info(str(restricted_doc), password="")
     assert ok_remove is False
@@ -498,19 +509,19 @@ async def test_protection_empty_password_signature_tamper_and_sidecar_hardening(
     sign_res = await protection_tools.add_digital_signature(
         str(signed_doc), "Alice", reason="Approval"
     )
-    assert sign_res["status"] == "success"
+    assert sign_res.status == "success"
 
     verify_ok = await protection_tools.verify_document(str(signed_doc))
-    assert verify_ok["status"] == "success"
-    assert verify_ok["success"] is True
+    assert verify_ok.status == "success"
+    assert verify_ok.success is True
 
     tampered = Document(signed_doc)
     tampered.tables[0].cell(0, 1).text = "$999"
     tampered.save(signed_doc)
 
     verify_tampered = await protection_tools.verify_document(str(signed_doc))
-    assert verify_tampered["status"] == "success"
-    assert verify_tampered["success"] is False
+    assert verify_tampered.status == "success"
+    assert verify_tampered.success is False
 
 
 @pytest.mark.asyncio
@@ -559,11 +570,11 @@ async def test_hyperlink_scheme_allowlist_and_unique_bookmark_ids(
     ok_https = await content_tools.add_hyperlink(
         str(doc_path), 0, "Safe", url="https://example.com"
     )
-    assert ok_https["status"] == "success"
+    assert ok_https.status == "success"
     ok_mailto = await content_tools.add_hyperlink(
         str(doc_path), 0, "Mail", url="mailto:security@example.com"
     )
-    assert ok_mailto["status"] == "success"
+    assert ok_mailto.status == "success"
 
     await content_tools.add_bookmark(str(doc_path), 0, "BM1")
     await content_tools.add_bookmark(str(doc_path), 0, "BM2")
@@ -592,8 +603,8 @@ async def test_resource_caps_and_list_available_documents_hygiene(
 
     (tmp_path / "folder.docx").mkdir()
     listed = await document_tools.list_available_documents(directory=str(tmp_path))
-    assert listed["status"] == "success"
-    assert [d["name"] for d in listed["documents"]] == ["bounds.docx"]
+    assert listed.status == "success"
+    assert [d.name for d in listed.documents] == ["bounds.docx"]
 
 
 @pytest.mark.asyncio
@@ -635,8 +646,9 @@ async def test_core_format_search_replace_and_merge_preserve_structure(
     rep_res = await content_tools.search_and_replace(
         str(split_path), "{{CLIENT_NAME}}", "Acme"
     )
-    assert rep_res["status"] == "success"
-    assert rep_res["details"]["replacements_made"] == 3
+    assert rep_res.status == "success"
+    assert rep_res.details is not None
+    assert rep_res.details["replacements_made"] == 3
     reloaded_split = Document(split_path)
     assert reloaded_split.paragraphs[0].text == "Acme and Acme"
     assert reloaded_split.sections[0].header.paragraphs[0].text == "Header Acme"
@@ -644,8 +656,9 @@ async def test_core_format_search_replace_and_merge_preserve_structure(
     rep_expand = await content_tools.search_and_replace(
         str(split_path), "Acme", "Acme Corp"
     )
-    assert rep_expand["status"] == "success"
-    assert rep_expand["details"]["replacements_made"] == 3
+    assert rep_expand.status == "success"
+    assert rep_expand.details is not None
+    assert rep_expand.details["replacements_made"] == 3
     assert (
         Document(split_path).sections[0].header.paragraphs[0].text == "Header Acme Corp"
     )
@@ -666,7 +679,7 @@ async def test_core_format_search_replace_and_merge_preserve_structure(
     merge_res = await document_tools.merge_documents(
         str(merged_path), [str(src1)], add_page_breaks=False
     )
-    assert merge_res["status"] == "success"
+    assert merge_res.status == "success"
     merged = Document(merged_path)
     body_tags = [child.tag.rsplit("}", 1)[-1] for child in merged.element.body]
     p_indices = [i for i, tag in enumerate(body_tags) if tag == "p"]

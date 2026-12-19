@@ -25,15 +25,15 @@ def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
 async def test_get_paragraph_text_from_document(temp_docx_file: str) -> None:
     """Test getting text from a specific paragraph."""
     result = await document_tools.get_paragraph_text_from_document(temp_docx_file, 1)
-    assert result["status"] == "success"
-    assert "second paragraph" in result["paragraph"]["text"]
+    assert result.status == "success"
+    assert "second paragraph" in result.paragraph.text
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_find_text_in_document(temp_docx_file: str) -> None:
     """Test finding text in a document."""
     result = await document_tools.find_text_in_document(temp_docx_file, "Test")
-    assert result["status"] == "success"
+    assert result.status == "success"
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -46,5 +46,5 @@ async def test_convert_to_pdf_windows(
     output_file = tmp_path / "output.pdf"
     result = await document_tools.convert_to_pdf(temp_docx_file, str(output_file))
     mock_convert.assert_called_once_with(temp_docx_file, str(output_file))
-    assert result["status"] == "success"
-    assert "successfully converted" in result["message"]
+    assert result.status == "success"
+    assert "successfully converted" in result.message

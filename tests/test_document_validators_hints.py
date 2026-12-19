@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from word_mcp.models.response_models import OperationError
 from word_mcp.validation.document_validators import (
     _validate_docx_path,
     validate_docx_read,
@@ -10,13 +11,14 @@ from word_mcp.validation.document_validators import (
 
 
 def _assert_operation_error(
-    result: dict[str, object], *, expected_type: str, recoverable: bool
+    result: object, *, expected_type: str, recoverable: bool
 ) -> None:
-    assert result["status"] == "error"
-    assert result["error_type"] == expected_type
-    assert result["recoverable"] is recoverable
-    assert isinstance(result["message"], str) and result["message"]
-    assert isinstance(result["suggestion"], str) and result["suggestion"]
+    assert isinstance(result, OperationError)
+    assert result.status == "error"
+    assert result.error_type == expected_type
+    assert result.recoverable is recoverable
+    assert isinstance(result.message, str) and result.message
+    assert isinstance(result.suggestion, str) and result.suggestion
 
 
 def test_validate_docx_path_missing_file_includes_hint(tmp_path: Path) -> None:
@@ -24,8 +26,8 @@ def test_validate_docx_path_missing_file_includes_hint(tmp_path: Path) -> None:
     result = _validate_docx_path(str(missing))
     assert result is not None
     _assert_operation_error(result, expected_type="file_not_found", recoverable=False)
-    assert "does not exist" in result["message"]
-    assert "create_document" in str(result["suggestion"])
+    assert "does not exist" in result.message
+    assert "create_document" in str(result.suggestion)
 
 
 def test_validate_docx_path_wrong_extension_includes_hint(tmp_path: Path) -> None:
@@ -34,8 +36,8 @@ def test_validate_docx_path_wrong_extension_includes_hint(tmp_path: Path) -> Non
     result = _validate_docx_path(str(txt))
     assert result is not None
     _assert_operation_error(result, expected_type="validation", recoverable=False)
-    assert "not a .docx" in result["message"]
-    assert ".docx" in str(result["suggestion"])
+    assert "not a .docx" in result.message
+    assert ".docx" in str(result.suggestion)
 
 
 def test_validate_docx_path_corrupt_file_includes_hint(tmp_path: Path) -> None:
@@ -46,7 +48,7 @@ def test_validate_docx_path_corrupt_file_includes_hint(tmp_path: Path) -> None:
     _assert_operation_error(
         result, expected_type="document_processing", recoverable=True
     )
-    assert "not a valid Word document" in result["message"]
+    assert "not a valid Word document" in result.message
 
 
 async def test_validate_docx_read_returns_hint_for_missing_file(
@@ -82,4 +84,5 @@ async def test_validate_file_write_returns_hint_on_unwriteable_target(
         dv._check_file_writeable = orig
 
     _assert_operation_error(result, expected_type="file_operation", recoverable=True)
-    assert "Permission denied" in result["message"]
+    assert isinstance(result, OperationError)
+    assert "Permission denied" in result.message

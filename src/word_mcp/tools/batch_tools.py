@@ -48,7 +48,7 @@ async def build_document(
     page_numbers: bool = False,
     elements: list[dict[str, Any]] | None = None,
     page_size: str | None = None,
-) -> dict[str, Any]:
+) -> BuildDocumentResult:
     """Build a complete Word document with typography, margins, header/footer and content in a single pass."""
     assert filename is not None
     validate_batch_elements(elements)
@@ -79,7 +79,7 @@ async def build_document(
         element_counts=res["element_counts"],
         summary=res["summary"],
         message=f"Document '{target}' successfully built in a single pass ({res['summary']}).",
-    ).model_dump()
+    )
 
 
 @tool_boundary(
@@ -106,7 +106,7 @@ async def create_from_markdown(
     footer_text: str | None = None,
     page_numbers: bool = False,
     page_size: str | None = None,
-) -> dict[str, Any]:
+) -> BuildDocumentResult:
     """Create a styled Word document directly from Markdown text in a single pass."""
     assert filename is not None
     target = filename
@@ -135,7 +135,7 @@ async def create_from_markdown(
         element_counts=res["element_counts"],
         summary=res["summary"],
         message=f"Document '{target}' created from Markdown in a single pass ({res['summary']}).",
-    ).model_dump()
+    )
 
 
 @tool_boundary(
@@ -146,7 +146,7 @@ async def batch_add_content(
     elements: list[dict[str, Any]],
     filename: str | None = None,
     file_path: str | None = None,
-) -> dict[str, Any]:
+) -> BuildDocumentResult:
     """Append multiple content blocks (headings, paragraphs, tables, lists) to an existing document in one pass."""
     assert filename is not None
     validate_batch_elements(elements)
@@ -162,4 +162,4 @@ async def batch_add_content(
         element_counts=counts,
         summary=summary,
         message=f"Appended {total} elements to '{target}' in a single pass.",
-    ).model_dump()
+    )

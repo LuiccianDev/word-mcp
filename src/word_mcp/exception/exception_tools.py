@@ -163,8 +163,8 @@ class ExceptionTool:
         operation: str | None = None,
         suggestion: str | None = None,
         details: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Handle an exception and return a standardized OperationError dictionary."""
+    ) -> OperationError:
+        """Handle an exception and return a standardized OperationError model."""
         op_error = ExceptionTool.to_operation_error(
             exception, suggestion=suggestion, details=details
         )
@@ -189,9 +189,7 @@ class ExceptionTool:
             )
             logger.error("%s", message, exc_info=exc_info)
 
-        final_error = op_error.model_copy(update={"message": message})
-        exclude = {"details"} if final_error.details is None else set()
-        return final_error.model_dump(exclude=exclude)
+        return op_error.model_copy(update={"message": message})
 
     @staticmethod
     def _get_suggestion(error_type: str, exception: Exception) -> str | None:

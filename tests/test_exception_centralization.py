@@ -88,28 +88,30 @@ class TestExceptionTool:
         assert op_error.suggestion == "Check the document format"
         assert op_error.recoverable is True
 
-    def test_handle_error_returns_dict(self):
-        """Test handle_error returns standardized dictionary."""
+    def test_handle_error_returns_operation_error(self):
+        """Test handle_error returns standardized OperationError model."""
+        from word_mcp.models.response_models import OperationError
+
         result = ExceptionTool.handle_error(
             FileOperationError("test"), filename="test.docx", operation="read"
         )
-        assert isinstance(result, dict)
-        assert result["status"] == "error"
-        assert result["error_type"] == "file_operation"
-        assert "recoverable" in result
+        assert isinstance(result, OperationError)
+        assert result.status == "error"
+        assert result.error_type == "file_operation"
+        assert result.recoverable is True
 
     def test_handle_error_with_filename(self):
         """Test handle_error includes filename in message."""
         result = ExceptionTool.handle_error(
             Exception("test error"), filename="test.docx", operation="read"
         )
-        assert "test.docx" in result["message"]
-        assert "read" in result["message"]
+        assert "test.docx" in result.message
+        assert "read" in result.message
 
     def test_handle_error_without_context(self):
         """Test handle_error without optional context."""
         result = ExceptionTool.handle_error(Exception("test error"))
-        assert result["message"] == "test error"
+        assert result.message == "test error"
 
     def test_get_suggestion(self):
         """Test _get_suggestion returns appropriate suggestions."""

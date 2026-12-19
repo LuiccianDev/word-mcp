@@ -22,6 +22,29 @@ from word_mcp.core.document import core_read_range
 from word_mcp.core.document_context import document_context
 from word_mcp.core.tables import core_get_tables
 from word_mcp.exception import ConfigurationError, SecurityError, ValidationError
+from word_mcp.models.response_models import (
+    CopyDocumentResult,
+    DocumentInfo,
+    DocumentInfoProperties,
+    DocumentListItem,
+    DocumentOutline,
+    DocumentTablesResult,
+    DocumentText,
+    MergeDocumentsResult,
+    OperationResult,
+    OutlineParagraph,
+    OutlineTable,
+    PaginatedDocumentList,
+    PaginationInfo,
+    ParagraphDetail,
+    ParagraphTextResult,
+    PDFResult,
+    ReadDocumentRangeResult,
+    TableSummary,
+    TextMatchOccurrence,
+    TextSearchDetails,
+    TextSearchResult,
+)
 from word_mcp.utils.document_utils import (
     core_extract_document_text,
     core_get_document_structure,
@@ -42,49 +65,66 @@ from word_mcp.validation.document_validators import (
 @validate_docx_create("filename")
 async def create_document(
     filename: str, title: str | None = None, author: str | None = None
-) -> dict[str, Any]:
+) -> OperationResult:
     """Create a new Word document with optional metadata."""
     path = core_create_document(filename, title=title, author=author)
-    return {
-        "status": "success",
-        "message": f"Document {path} created successfully",
-    }
+    return OperationResult(
+        status="success",
+        message=f"Document {path} created successfully",
+        details=None,
+    )
 
 
 @validate_docx_read("filename")
 async def get_document_info(
     filename: str, response_format: str = "markdown"
-) -> dict[str, Any]:
+) -> DocumentInfo:
     """Get information about a Word document."""
     with document_context(filename, mode="read") as doc:
-        properties: dict[str, Any] = core_get_core_properties(doc)
-        properties["filename"] = os.path.basename(filename)
-        properties["path"] = os.path.abspath(filename)
-        properties["size_kb"] = round(os.path.getsize(filename) / 1024, 2)
+        core_props = core_get_core_properties(doc)
+        info_props = DocumentInfoProperties(
+            author=core_props["author"],
+            title=core_props["title"],
+            subject=core_props["subject"],
+            keywords=core_props["keywords"],
+            comments=core_props["comments"],
+            category=core_props["category"],
+            last_modified_by=core_props["last_modified_by"],
+            created=core_props["created"],
+            modified=core_props["modified"],
+            filename=os.path.basename(filename),
+            path=os.path.abspath(filename),
+            size_kb=round(os.path.getsize(filename) / 1024, 2),
+        )
 
-    return {
-        "status": "success",
-        "properties": properties,
-        "response_format": response_format,
-    }
+    return DocumentInfo(
+        status="success",
+        properties=info_props,
+        response_format=response_format,
+    )
 
 
 @validate_docx_read("filename", operation="get document text")
 async def get_document_text(
     filename: str, response_format: str = "markdown"
-) -> dict[str, Any]:
+) -> DocumentText:
     """Extract all text from a Word document."""
     with document_context(filename, mode="read") as doc:
-        return core_extract_document_text(doc)
+        extracted = core_extract_document_text(doc)
+    return DocumentText(status="success", text=extracted["text"])
 
 
 @validate_docx_read("filename", operation="get document outline")
 async def get_document_outline(
     filename: str, response_format: str = "markdown"
-) -> dict[str, Any]:
+) -> DocumentOutline:
     """Get the structure of a Word document."""
     with document_context(filename, mode="read") as doc:
-        return core_get_document_structure(doc)
+        structure = core_get_document_structure(doc)
+    return DocumentOutline(
+        paragraphs=[OutlineParagraph(**p) for p in structure["paragraphs"]],
+        tables=[OutlineTable(**t) for t in structure["tables"]],
+    )
 
 
 @tool_boundary(
@@ -97,7 +137,7 @@ async def list_available_documents(
     page: int = 1,
     page_size: int = 20,
     response_format: str = "markdown",
-) -> dict[str, Any]:
+) -> PaginatedDocumentList:
     """List all .docx files in the allowed directories with pagination support."""
     if page < 1:
         page = 1
@@ -114,7 +154,7 @@ async def list_available_documents(
             "No accessible directories found in MCP configuration."
         )
 
-    all_documents = []
+    all_documents: list[DocumentListItem] = []
     for search_dir in search_directories:
         if not os.path.exists(search_dir):
             continue
@@ -134,12 +174,12 @@ async def list_available_documents(
             except (OSError, SecurityError, ValidationError):
                 continue
             all_documents.append(
-                {
-                    "name": file,
-                    "path": str(resolved),
-                    "size_kb": round(size_kb, 2),
-                    "source_directory": search_dir,
-                }
+                DocumentListItem(
+                    name=file,
+                    path=str(resolved),
+                    size_kb=round(size_kb, 2),
+                    source_directory=search_dir,
+                )
             )
 
     total_documents = len(all_documents)
@@ -147,18 +187,18 @@ async def list_available_documents(
     paginated_documents = all_documents[offset : offset + page_size]
     has_more = offset + page_size < total_documents
 
-    return {
-        "status": "success",
-        "message": f"Found {total_documents} Word document(s). Showing page {page}.",
-        "documents": paginated_documents,
-        "pagination": {
-            "page": page,
-            "page_size": page_size,
-            "total": total_documents,
-            "has_more": has_more,
-        },
-        "response_format": response_format,
-    }
+    return PaginatedDocumentList(
+        status="success",
+        message=f"Found {total_documents} Word document(s). Showing page {page}.",
+        documents=paginated_documents,
+        pagination=PaginationInfo(
+            page=page,
+            page_size=page_size,
+            total=total_documents,
+            has_more=has_more,
+        ),
+        response_format=response_format,
+    )
 
 
 @tool_boundary(
@@ -173,14 +213,14 @@ async def list_available_documents(
 )
 async def copy_document(
     source_filename: str, destination_filename: str | None = None
-) -> dict[str, Any]:
+) -> CopyDocumentResult:
     """Create a copy of a Word document."""
     dest_path = core_copy_document(source_filename, destination_filename)
-    return {
-        "status": "success",
-        "message": f"Document successfully copied to '{dest_path}'.",
-        "destination_path": dest_path,
-    }
+    return CopyDocumentResult(
+        status="success",
+        message=f"Document successfully copied to '{dest_path}'.",
+        destination_path=dest_path,
+    )
 
 
 @tool_boundary(
@@ -198,36 +238,51 @@ async def merge_documents(
     source_filenames: list[str],
     add_page_breaks: bool = True,
     response_format: str = "markdown",
-) -> dict[str, Any]:
+) -> MergeDocumentsResult:
     """Merge multiple Word documents into a single document."""
     path = core_merge_documents(target_filename, source_filenames, add_page_breaks)
-    return {
-        "status": "success",
-        "message": f"Successfully merged {len(source_filenames)} documents into {path}",
-        "file_path": path,
-    }
+    return MergeDocumentsResult(
+        status="success",
+        message=f"Successfully merged {len(source_filenames)} documents into {path}",
+        file_path=path,
+    )
 
 
 @validate_docx_read("filename")
 async def get_paragraph_text_from_document(
     filename: str, paragraph_index: int
-) -> dict[str, Any]:
+) -> ParagraphTextResult:
     """Get text from a specific paragraph in a Word document."""
     with document_context(filename, mode="read") as doc:
         result = core_get_paragraph_text(doc, paragraph_index)
 
-    return {"status": "success", "paragraph": result}
+    return ParagraphTextResult(
+        status="success",
+        paragraph=ParagraphDetail(**result),
+    )
 
 
 @validate_docx_read("filename")
 async def find_text_in_document(
     filename: str, text_to_find: str, match_case: bool = True, whole_word: bool = False
-) -> dict[str, Any]:
+) -> TextSearchResult:
     """Find occurrences of specific text in a Word document."""
     with document_context(filename, mode="read") as doc:
-        result = core_find_text(doc, text_to_find, match_case, whole_word)
+        result: dict[str, Any] = core_find_text(
+            doc, text_to_find, match_case, whole_word
+        )
 
-    return {"status": "success", "search_results": result}
+    return TextSearchResult(
+        status="success",
+        search_results=TextSearchDetails(
+            query=result["query"],
+            match_case=result["match_case"],
+            whole_word=result["whole_word"],
+            occurrences=[TextMatchOccurrence(**o) for o in result["occurrences"]],
+            total_count=result["total_count"],
+            truncated=result["truncated"],
+        ),
+    )
 
 
 @tool_boundary(
@@ -245,14 +300,14 @@ async def find_text_in_document(
 )
 async def convert_to_pdf(
     filename: str, output_filename: str | None = None
-) -> dict[str, Any]:
+) -> PDFResult:
     """Convert a Word document to PDF format."""
     pdf_path = core_convert_to_pdf(filename, output_filename)
-    return {
-        "status": "success",
-        "message": "Document successfully converted to PDF",
-        "pdf_path": pdf_path,
-    }
+    return PDFResult(
+        status="success",
+        message="Document successfully converted to PDF",
+        pdf_path=pdf_path,
+    )
 
 
 @validate_docx_read("filename")
@@ -262,7 +317,7 @@ async def read_document_range(
     end_index: int | None = None,
     section_heading: str | None = None,
     max_chars: int = 4000,
-) -> dict[str, Any]:
+) -> ReadDocumentRangeResult:
     """Read a context-bounded range of paragraphs by index or heading section."""
     with document_context(filename, mode="read") as doc:
         result = core_read_range(
@@ -272,7 +327,16 @@ async def read_document_range(
             section_heading=section_heading,
             max_chars=max_chars,
         )
-    return {"status": "success", "filename": filename, **result}
+    return ReadDocumentRangeResult(
+        status="success",
+        filename=filename,
+        paragraphs=[OutlineParagraph(**p) for p in result["paragraphs"]],
+        total_paragraphs=result["total_paragraphs"],
+        returned_count=result["returned_count"],
+        truncated=result["truncated"],
+        next_index=result["next_index"],
+        section_found=result.get("section_found"),
+    )
 
 
 @validate_docx_read("filename")
@@ -282,7 +346,7 @@ async def get_document_tables(
     include_rows: bool = False,
     row_offset: int = 0,
     row_limit: int = 20,
-) -> dict[str, Any]:
+) -> DocumentTablesResult:
     """Inspect table metadata and optionally paginate rows without flooding context."""
     with document_context(filename, mode="read") as doc:
         result = core_get_tables(
@@ -292,4 +356,9 @@ async def get_document_tables(
             row_offset=row_offset,
             row_limit=row_limit,
         )
-    return {"status": "success", "filename": filename, **result}
+    return DocumentTablesResult(
+        status="success",
+        filename=filename,
+        total_tables=result["total_tables"],
+        tables=[TableSummary(**t) for t in result["tables"]],
+    )

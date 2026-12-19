@@ -21,6 +21,7 @@ from word_mcp.core import (
 from word_mcp.core.document_context import document_context
 from word_mcp.exception import DocumentProcessingError
 from word_mcp.models.response_models import (
+    DocumentActionResult,
     StyleResult,
     TableFormatResult,
     TextFormatResult,
@@ -40,7 +41,7 @@ async def format_text(
     color: str | None = None,
     font_size: int | None = None,
     font_name: str | None = None,
-) -> dict[str, Any]:
+) -> TextFormatResult:
     """Format a specific range of text within a paragraph."""
     p_index = int(paragraph_index)
     s_pos = int(start_pos)
@@ -68,7 +69,7 @@ async def format_text(
         text_formatted=result["text_formatted"],
         formatting_applied=result["formatting_applied"],
         message=f"Text formatted successfully in paragraph {p_index}.",
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
@@ -81,7 +82,7 @@ async def create_custom_style(
     font_name: str | None = None,
     color: str | None = None,
     base_style: str | None = None,
-) -> dict[str, Any]:
+) -> StyleResult:
     """Create a custom style in the document."""
     font_properties: dict[str, Any] = {}
     if bold is not None:
@@ -111,7 +112,7 @@ async def create_custom_style(
         style_type="PARAGRAPH",
         font_properties=font_properties,
         message=f"Style '{style_name}' created successfully.",
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
@@ -121,7 +122,7 @@ async def format_table(
     has_header_row: bool | None = None,
     border_style: str | None = None,
     shading: list[list[str]] | None = None,
-) -> dict[str, Any]:
+) -> TableFormatResult:
     """Format a table with borders, shading, and structure."""
     t_index = int(table_index)
 
@@ -152,37 +153,37 @@ async def format_table(
         border_style=border_style,
         shading_applied=shading is not None,
         message=f"Table at index {t_index} formatted successfully.",
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
 async def add_header(
     filename: str, text: str, section_index: int = 0
-) -> dict[str, Any]:
+) -> DocumentActionResult:
     """Add or update the primary header of a specific section in the document."""
     with document_context(filename, mode="write") as doc:
         core_set_section_header(doc, text, section_idx=section_index)
 
-    return {
-        "status": "success",
-        "message": f"Header successfully updated in section {section_index} of {filename}",
-        "filename": filename,
-    }
+    return DocumentActionResult(
+        status="success",
+        message=f"Header successfully updated in section {section_index} of {filename}",
+        filename=filename,
+    )
 
 
 @validate_docx_write("filename")
 async def add_footer(
     filename: str, text: str, section_index: int = 0
-) -> dict[str, Any]:
+) -> DocumentActionResult:
     """Add or update the primary footer of a specific section in the document."""
     with document_context(filename, mode="write") as doc:
         core_set_section_footer(doc, text, section_idx=section_index)
 
-    return {
-        "status": "success",
-        "message": f"Footer successfully updated in section {section_index} of {filename}",
-        "filename": filename,
-    }
+    return DocumentActionResult(
+        status="success",
+        message=f"Footer successfully updated in section {section_index} of {filename}",
+        filename=filename,
+    )
 
 
 @validate_docx_write("filename")
@@ -191,7 +192,7 @@ async def set_page_layout(
     section_index: int = 0,
     orientation: str = "portrait",
     page_size: str = "letter",
-) -> dict[str, Any]:
+) -> DocumentActionResult:
     """Set the page layout orientation and page size for a specific section."""
     with document_context(filename, mode="write") as doc:
         core_set_page_layout(
@@ -201,8 +202,8 @@ async def set_page_layout(
             page_size=page_size,
         )
 
-    return {
-        "status": "success",
-        "message": f"Successfully set section {section_index} layout to {orientation} ({page_size})",
-        "filename": filename,
-    }
+    return DocumentActionResult(
+        status="success",
+        message=f"Successfully set section {section_index} layout to {orientation} ({page_size})",
+        filename=filename,
+    )

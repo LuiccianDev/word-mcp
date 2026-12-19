@@ -68,10 +68,10 @@ class TestBatchTools(unittest.IsolatedAsyncioTestCase):
             elements=elements,
         )
 
-        self.assertEqual(result["status"], "success")
+        self.assertEqual(result.status, "success")
         self.assertTrue(os.path.exists(self.doc_path))
-        self.assertGreater(result["total_elements"], 5)
-        self.assertIn("headings", result["summary"])
+        self.assertGreater(result.total_elements, 5)
+        self.assertIn("headings", result.summary)
 
         # Inspect resulting DOCX
         doc = Document(self.doc_path)
@@ -117,7 +117,7 @@ Texto después del salto de página.
             preset="modern",
         )
 
-        self.assertEqual(result["status"], "success")
+        self.assertEqual(result.status, "success")
         self.assertTrue(os.path.exists(self.doc_path))
 
         doc = Document(self.doc_path)
@@ -143,8 +143,8 @@ Texto después del salto de página.
             elements=elements,
         )
 
-        self.assertEqual(result["status"], "success")
-        self.assertEqual(result["total_elements"], 2)
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.total_elements, 2)
 
         doc = Document(self.doc_path)
         texts = [p.text for p in doc.paragraphs]
@@ -162,14 +162,14 @@ Texto después del salto de página.
             filename=self.doc_path,
             text="Header con alias filename",
         )
-        self.assertEqual(res_header["status"], "success")
+        self.assertEqual(res_header.status, "success")
 
         # Call add_footer using filename instead of file_path
         res_footer = await format_tools.add_footer(
             filename=self.doc_path,
             text="Footer con alias filename",
         )
-        self.assertEqual(res_footer["status"], "success")
+        self.assertEqual(res_footer.status, "success")
 
         # Call add_bookmark using filename instead of file_path
         res_bm = await content_tools.add_bookmark(
@@ -177,7 +177,7 @@ Texto después del salto de página.
             paragraph_index=0,
             name="bm_test",
         )
-        self.assertEqual(res_bm["status"], "success")
+        self.assertEqual(res_bm.status, "success")
 
     async def test_build_document_image_and_callout_title(self) -> None:
         """Test image element with caption and callout title rendering."""
@@ -203,9 +203,9 @@ Texto después del salto de página.
                 },
             ],
         )
-        self.assertEqual(result["status"], "success")
-        self.assertEqual(result["element_counts"]["callout"], 1)
-        self.assertEqual(result["element_counts"]["image"], 1)
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.element_counts["callout"], 1)
+        self.assertEqual(result.element_counts["image"], 1)
 
         doc = Document(self.doc_path)
         texts = [p.text for p in doc.paragraphs]
@@ -217,7 +217,7 @@ Texto después del salto de página.
             filename=self.doc_path,
             elements=[{"type": "image", "path": img_path, "width": -1}],
         )
-        self.assertEqual(bad["status"], "error")
+        self.assertEqual(bad.status, "error")
 
     def test_add_inline_formatted_text_hyperlinks(self) -> None:
         """Test inline markdown [label](url) and [label](#bookmark) hyperlinks."""
@@ -256,8 +256,8 @@ Texto después del salto de página.
                 },
             ],
         )
-        self.assertEqual(result["status"], "success")
-        self.assertEqual(result["element_counts"]["callout"], 2)
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.element_counts["callout"], 2)
 
         doc = Document(self.doc_path)
         self.assertEqual(len(doc.tables), 2)
@@ -280,7 +280,7 @@ Texto después del salto de página.
             filename=self.doc_path,
             elements=[{"type": "callout", "variant": "unknown", "text": "Nope"}],
         )
-        self.assertEqual(bad["status"], "error")
+        self.assertEqual(bad.status, "error")
 
     async def test_create_from_markdown_github_alerts(self) -> None:
         """Test GitHub-style alerts render as callout boxes while plain quotes stay paragraphs."""
@@ -297,8 +297,8 @@ Texto después del salto de página.
             filename=self.doc_path,
             markdown_content=md,
         )
-        self.assertEqual(result["status"], "success")
-        self.assertEqual(result["element_counts"]["callout"], 3)
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.element_counts["callout"], 3)
 
         doc = Document(self.doc_path)
         self.assertEqual(len(doc.tables), 2)

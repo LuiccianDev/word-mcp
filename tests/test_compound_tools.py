@@ -32,7 +32,15 @@ async def _tool_names(server: Any) -> set[str]:
 async def _call_tool(server: Any, name: str, arguments: dict[str, Any]) -> Any:
     result = await server.call_tool(name, arguments)
     if hasattr(result, "structured_content") and result.structured_content is not None:
-        return result.structured_content
+        payload = result.structured_content
+        meta = getattr(result, "meta", None) or {}
+        if (
+            isinstance(payload, dict)
+            and meta.get("fastmcp", {}).get("wrap_result")
+            and "result" in payload
+        ):
+            return payload["result"]
+        return payload
     return result
 
 
@@ -309,14 +317,16 @@ async def test_compound_coerces_valid_stringified_int_without_type_error(
 
 @pytest.mark.asyncio
 async def test_compound_help_not_shadowed_by_domain_action() -> None:
+    from word_mcp.models.response_models import CompoundHelpResult, OperationResult
     from word_mcp.tools.compound_tools import _dispatch
 
-    async def fake_help() -> dict[str, str]:
-        return {"shadowed": "yes"}
+    async def fake_help() -> OperationResult:
+        return OperationResult(status="success", message="shadowed")
 
     result = await _dispatch("mock_group", {"help": fake_help}, "help", None)
-    assert "actions" in result
-    assert "shadowed" not in result
+    assert isinstance(result, CompoundHelpResult)
+    assert result.actions is not None
+    assert "help" in result.actions
 
 
 @pytest.mark.asyncio

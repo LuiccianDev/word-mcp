@@ -27,7 +27,7 @@ async def test_format_text(temp_docx_file_with_content: str) -> None:
     result = await format_tools.format_text(
         temp_docx_file_with_content, 0, 5, 7, bold=True, italic=True
     )
-    assert result["status"] == "success"
+    assert result.status == "success"
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -36,4 +36,4 @@ async def test_format_table(temp_docx_file_with_content: str) -> None:
     result = await format_tools.format_table(
         temp_docx_file_with_content, 0, has_header_row=True, border_style="single"
     )
-    assert result["status"] == "success"
+    assert result.status == "success"

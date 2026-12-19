@@ -24,6 +24,9 @@ from word_mcp.core.content import core_batch_edit
 from word_mcp.core.document_context import document_context
 from word_mcp.exception import ValidationError
 from word_mcp.models.response_models import (
+    BatchEditOperationResult,
+    BatchEditResult,
+    DocumentActionResult,
     HeadingResult,
     OperationResult,
     ParagraphResult,
@@ -53,7 +56,7 @@ def _validate_heading_level(level: int) -> int:
 
 
 @validate_docx_write("filename")
-async def add_heading(filename: str, text: str, level: int = 1) -> dict[str, Any]:
+async def add_heading(filename: str, text: str, level: int = 1) -> HeadingResult:
     """Add a heading to a Word document."""
     heading_level = _validate_heading_level(level)
     with document_context(filename, mode="write") as doc:
@@ -65,13 +68,13 @@ async def add_heading(filename: str, text: str, level: int = 1) -> dict[str, Any
         heading_text=text,
         heading_level=heading_level,
         message=f"Heading '{text}' (level {heading_level}) added to {filename}",
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
 async def add_paragraph(
     filename: str, text: str, style: str | None = None
-) -> dict[str, Any]:
+) -> ParagraphResult:
     """Add a paragraph to a Word document."""
     with document_context(filename, mode="write") as doc:
         result = core_add_paragraph(doc, text, style=style)
@@ -82,7 +85,7 @@ async def add_paragraph(
         paragraph_text=text,
         style_applied=result["style_applied"],
         message=f"Paragraph added to {filename}",
-    ).model_dump()
+    )
 
 
 @tool_boundary(
@@ -94,7 +97,7 @@ async def add_paragraph(
 )
 async def add_picture(
     filename: str, image_path: str, width: float | None = None
-) -> dict[str, Any]:
+) -> PictureResult:
     """Add an image to a Word document."""
     if width is not None and width <= 0:
         raise ValidationError(f"Width must be positive, got {width}")
@@ -109,13 +112,13 @@ async def add_picture(
         image_path=image_path,
         width_inches=width,
         message=f"Picture '{result['image_name']}' added to {filename}",
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
 async def add_table(
     filename: str, rows: int, cols: int, data: list[list[Any]] | None = None
-) -> dict[str, Any]:
+) -> TableResult:
     """Add a table to a Word document."""
     with document_context(filename, mode="write") as doc:
         core_add_table(doc, rows, cols, data)
@@ -127,13 +130,13 @@ async def add_table(
         columns=cols,
         data_rows=len(data) if data else 0,
         message=f"Table with {rows} rows and {cols} columns added to {filename}",
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
 async def add_table_of_contents(
     filename: str, title: str = "Table of Contents", max_level: int = 3
-) -> dict[str, Any]:
+) -> TableOfContentsResult:
     """Add a table of contents to a Word document."""
     with document_context(filename, mode="write") as doc:
         result = core_add_table_of_contents(doc, title=title, max_level=max_level)
@@ -145,11 +148,11 @@ async def add_table_of_contents(
         entry_count=0,
         max_level=max_level,
         message=result["message"],
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
-async def add_page_break(filename: str) -> dict[str, Any]:
+async def add_page_break(filename: str) -> OperationResult:
     """Add a page break to the document."""
     with document_context(filename, mode="write") as doc:
         core_add_page_break(doc)
@@ -158,11 +161,11 @@ async def add_page_break(filename: str) -> dict[str, Any]:
         status="success",
         message=f"Page break added to {filename}",
         details=None,
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
-async def delete_paragraph(filename: str, paragraph_index: int) -> dict[str, Any]:
+async def delete_paragraph(filename: str, paragraph_index: int) -> OperationResult:
     """Delete a paragraph from a document."""
     with document_context(filename, mode="write") as doc:
         core_delete_paragraph(doc, paragraph_index)
@@ -171,13 +174,13 @@ async def delete_paragraph(filename: str, paragraph_index: int) -> dict[str, Any
         status="success",
         message=f"Paragraph at index {paragraph_index} deleted successfully.",
         details=None,
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
 async def search_and_replace(
     filename: str, find_text: str, replace_text: str
-) -> dict[str, Any]:
+) -> OperationResult:
     """Search for text and replace all occurrences in a Word document."""
     if not find_text:
         raise ValidationError("Search text cannot be empty")
@@ -193,7 +196,7 @@ async def search_and_replace(
                 f"with '{replace_text}' in {filename}"
             ),
             details={"replacements_made": replacement_count},
-        ).model_dump()
+        )
 
     raise ValidationError(
         f"No occurrences of '{find_text}' found in {filename}",
@@ -208,44 +211,45 @@ async def add_hyperlink(
     text: str,
     url: str | None = None,
     bookmark: str | None = None,
-) -> dict[str, Any]:
+) -> DocumentActionResult:
     """Add a hyperlink to a specific paragraph in a document."""
     with document_context(filename, mode="write") as doc:
         core_add_hyperlink(doc, paragraph_index, text, url=url, bookmark=bookmark)
 
     target = url if url else f"bookmark: {bookmark}"
-    return {
-        "status": "success",
-        "message": f"Hyperlink to {target} added to paragraph {paragraph_index} in {filename}",
-        "filename": filename,
-    }
+    return DocumentActionResult(
+        status="success",
+        message=f"Hyperlink to {target} added to paragraph {paragraph_index} in {filename}",
+        filename=filename,
+    )
 
 
 @validate_docx_write("filename")
 async def add_bookmark(
     filename: str, paragraph_index: int, name: str
-) -> dict[str, Any]:
+) -> DocumentActionResult:
     """Add a bookmark to a specific paragraph to enable internal linking."""
     with document_context(filename, mode="write") as doc:
         core_add_bookmark(doc, paragraph_index, name)
 
-    return {
-        "status": "success",
-        "message": f"Bookmark '{name}' added to paragraph {paragraph_index} in {filename}",
-        "filename": filename,
-    }
+    return DocumentActionResult(
+        status="success",
+        message=f"Bookmark '{name}' added to paragraph {paragraph_index} in {filename}",
+        filename=filename,
+    )
 
 
 @validate_docx_write("filename")
 async def batch_edit_document(
     filename: str, operations: list[dict[str, Any]]
-) -> dict[str, Any]:
+) -> BatchEditResult:
     """Apply multiple content edits atomically in a single document pass."""
     with document_context(filename, mode="write") as doc:
         result = core_batch_edit(doc, operations)
-    return {
-        "status": "success",
-        "filename": filename,
-        "message": f"Applied {result['applied_count']} batch edit operations to {filename}",
-        **result,
-    }
+    return BatchEditResult(
+        status="success",
+        filename=filename,
+        message=f"Applied {result['applied_count']} batch edit operations to {filename}",
+        applied_count=result["applied_count"],
+        operations=[BatchEditOperationResult(**op) for op in result["operations"]],
+    )

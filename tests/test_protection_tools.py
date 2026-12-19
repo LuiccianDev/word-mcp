@@ -61,8 +61,8 @@ class TestRestrictedEditingProtection:
             password="RestrictedPassword456",
             editable_sections=["Section 1"],
         )
-        assert res["status"] == "success"
-        assert res["success"] is True
+        assert res.status == "success"
+        assert res.success is True
 
         # Verify protection with correct password
         is_valid, msg = core_verify_document_protection(

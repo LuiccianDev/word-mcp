@@ -7,7 +7,6 @@ password protection, restricted editing, and digital signatures.
 from __future__ import annotations
 
 import datetime
-from typing import Any
 
 from word_mcp.core import (
     core_add_protection_info,
@@ -37,7 +36,7 @@ def _require_non_empty_password(password: str) -> None:
 
 
 @validate_docx_write("filename")
-async def protect_document(filename: str, password: str) -> dict[str, Any]:
+async def protect_document(filename: str, password: str) -> ProtectionResult:
     """Add password protection to a Word document."""
     _require_non_empty_password(password)
     result = core_protect_document(filename, password)
@@ -48,11 +47,11 @@ async def protect_document(filename: str, password: str) -> dict[str, Any]:
         protection_type="password",
         success=True,
         message=result["message"],
-    ).model_dump()
+    )
 
 
 @validate_file_write("filename")
-async def unprotect_document(filename: str, password: str) -> dict[str, Any]:
+async def unprotect_document(filename: str, password: str) -> ProtectionResult:
     """Remove password protection from a Word document."""
     _require_non_empty_password(password)
     result = core_unprotect_document(filename, password)
@@ -63,13 +62,13 @@ async def unprotect_document(filename: str, password: str) -> dict[str, Any]:
         protection_type="password",
         success=True,
         message=result["message"],
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
 async def add_restricted_editing(
     filename: str, password: str, editable_sections: list[str]
-) -> dict[str, Any]:
+) -> ProtectionResult:
     """Add restricted editing to a Word document."""
     _require_non_empty_password(password)
     if not editable_sections:
@@ -92,13 +91,13 @@ async def add_restricted_editing(
         protection_type="restricted",
         success=True,
         message=f"Restricted editing applied. Editable: {', '.join(editable_sections)}",
-    ).model_dump()
+    )
 
 
 @validate_docx_write("filename")
 async def add_digital_signature(
     filename: str, signer_name: str, reason: str | None = None
-) -> dict[str, Any]:
+) -> ProtectionResult:
     """Add a digital signature to a Word document."""
     _resolve_metadata_path(filename)
     with document_context(filename, mode="write") as doc:
@@ -127,11 +126,13 @@ async def add_digital_signature(
         protection_type="signature",
         success=True,
         message="Digital signature added",
-    ).model_dump()
+    )
 
 
 @validate_file_read("filename")
-async def verify_document(filename: str, password: str | None = None) -> dict[str, Any]:
+async def verify_document(
+    filename: str, password: str | None = None
+) -> ProtectionResult:
     """Verify document protection and/or digital signature."""
     is_verified, message = core_verify_document_protection(filename, password)
 
@@ -141,4 +142,4 @@ async def verify_document(filename: str, password: str | None = None) -> dict[st
         protection_type="verification",
         success=is_verified,
         message=message,
-    ).model_dump()
+    )

@@ -93,7 +93,7 @@ class TestRuntimeConfig(unittest.TestCase):
                 )
 
         output = stderr_buf.getvalue()
-        self.assertEqual(res["status"], "error")
+        self.assertEqual(res.status, "error")
         self.assertIn("bad input", output)
         self.assertIn("unit_test", output)
         self.assertIn("Traceback (most recent call last):", output)

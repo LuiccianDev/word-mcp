@@ -26,8 +26,8 @@ def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
 async def test_add_heading(temp_docx_file: str) -> None:
     """Test adding a heading to a document."""
     result = await content_tools.add_heading(temp_docx_file, "Test Heading", level=1)
-    assert result["status"] == "success"
-    assert "Heading" in result["message"]
+    assert result.status == "success"
+    assert "Heading" in result.message
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -36,18 +36,18 @@ async def test_add_paragraph(temp_docx_file: str) -> None:
     result = await content_tools.add_paragraph(
         temp_docx_file, "This is a new paragraph."
     )
-    assert result["status"] == "success"
-    assert "Paragraph" in result["message"]
+    assert result.status == "success"
+    assert "Paragraph" in result.message
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_add_table(temp_docx_file: str) -> None:
     """Test adding a table to a document."""
     result = await content_tools.add_table(temp_docx_file, rows=2, cols=3)
-    assert result["status"] == "success"
-    assert "Table" in result["message"]
-    assert "2 rows" in result["message"]
-    assert "3 columns" in result["message"]
+    assert result.status == "success"
+    assert "Table" in result.message
+    assert "2 rows" in result.message
+    assert "3 columns" in result.message
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -77,15 +77,15 @@ async def test_add_picture_with_patch(temp_docx_file: str, tmp_path: Path) -> No
             # Handle both positional and keyword width
             actual_width = args[2] if len(args) > 2 else kwargs.get("width")
             assert actual_width is None
-            assert result["status"] == "success"
+            assert result.status == "success"
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_add_page_break(temp_docx_file: str) -> None:
     """Test adding a page break to a document."""
     result = await content_tools.add_page_break(temp_docx_file)
-    assert result["status"] == "success"
-    assert "Page break" in result["message"]
+    assert result.status == "success"
+    assert "Page break" in result.message
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -93,8 +93,8 @@ async def test_add_table_of_contents(temp_docx_file: str) -> None:
     """Test adding a table of contents to a document."""
     await content_tools.add_heading(temp_docx_file, "TOC Heading", 1)
     result = await content_tools.add_table_of_contents(temp_docx_file)
-    assert result["status"] == "success"
-    assert "Table of Contents" in result["message"] or "TOC" in result["message"]
+    assert result.status == "success"
+    assert "Table of Contents" in result.message or "TOC" in result.message
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -104,16 +104,16 @@ async def test_delete_paragraph(temp_docx_file: str) -> None:
     result = await content_tools.delete_paragraph(
         temp_docx_file, 1
     )  # Delete the second paragraph
-    assert result["status"] == "success"
-    assert "Paragraph" in result["message"] and "deleted" in result["message"]
+    assert result.status == "success"
+    assert "Paragraph" in result.message and "deleted" in result.message
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_search_and_replace(temp_docx_file: str) -> None:
     """Test searching and replacing text in a document."""
     result = await content_tools.search_and_replace(temp_docx_file, "test", "sample")
-    assert result["status"] == "success"
-    assert "Replaced" in result["message"] or "occurrences" in result["message"]
+    assert result.status == "success"
+    assert "Replaced" in result.message or "occurrences" in result.message
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -142,8 +142,8 @@ async def test_batch_edit_document_applies_ops_and_rejects_invalid(
             {"op": "delete_paragraph", "paragraph_index": 3},
         ],
     )
-    assert res["status"] == "success"
-    assert res["applied_count"] == 4
+    assert res.status == "success"
+    assert res.applied_count == 4
 
     updated = Document(doc_path)
     assert [p.text for p in updated.paragraphs] == [
@@ -159,7 +159,7 @@ async def test_batch_edit_document_applies_ops_and_rejects_invalid(
             {"op": "unknown_op"},
         ],
     )
-    assert bad["status"] == "error"
+    assert bad.status == "error"
     # Document must remain untouched when upfront validation fails
     after_bad = Document(doc_path)
     assert after_bad.paragraphs[0].text == "Alpha One"
@@ -168,10 +168,10 @@ async def test_batch_edit_document_applies_ops_and_rejects_invalid(
         str(doc_path),
         operations=[{"op": ["unhashable"]}],
     )
-    assert bad_type["status"] == "error"
+    assert bad_type.status == "error"
 
     bad_idx = await content_tools.batch_edit_document(
         str(doc_path),
         operations=[{"op": "delete_paragraph", "paragraph_index": None}],
     )
-    assert bad_idx["status"] == "error"
+    assert bad_idx.status == "error"

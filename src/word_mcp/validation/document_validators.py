@@ -25,6 +25,7 @@ from word_mcp.exception.exception_core import (
     ValidationError,
 )
 from word_mcp.exception.exception_tools import ExceptionTool
+from word_mcp.models.response_models import OperationError
 from word_mcp.utils.security import resolve_sandboxed_path
 
 
@@ -283,8 +284,8 @@ def validate_path(
     return resolved
 
 
-def _validate_docx_path(path_str: str) -> dict[str, Any] | None:
-    """Validate DOCX_READ preconditions; returns canonical OperationError dict or None."""
+def _validate_docx_path(path_str: str) -> OperationError | None:
+    """Validate DOCX_READ preconditions; returns canonical OperationError or None."""
     try:
         validate_path(path_str, PathAccess.DOCX_READ, param_name="filename")
         return None
@@ -437,7 +438,7 @@ def tool_boundary(
             primary: str | None,
             args: tuple[Any, ...],
             kwargs: dict[str, Any],
-        ) -> dict[str, Any]:
+        ) -> OperationError:
             if primary is None:
                 primary = _extract_primary_hint(
                     sig, primary_path_param, rules, args, kwargs

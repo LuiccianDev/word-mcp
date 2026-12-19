@@ -23,7 +23,7 @@ def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
 async def test_add_header(temp_docx_file: str) -> None:
     """Test adding a header."""
     result = await format_tools.add_header(temp_docx_file, "Test Header Text")
-    assert result["status"] == "success"
+    assert result.status == "success"
 
     # Verify
     doc = Document(temp_docx_file)
@@ -34,7 +34,7 @@ async def test_add_header(temp_docx_file: str) -> None:
 async def test_add_footer(temp_docx_file: str) -> None:
     """Test adding a footer."""
     result = await format_tools.add_footer(temp_docx_file, "Test Footer Text")
-    assert result["status"] == "success"
+    assert result.status == "success"
 
     # Verify
     doc = Document(temp_docx_file)
@@ -45,5 +45,5 @@ async def test_add_footer(temp_docx_file: str) -> None:
 async def test_add_header_invalid_section(temp_docx_file: str) -> None:
     """Test adding a header to an invalid section."""
     result = await format_tools.add_header(temp_docx_file, "Test", section_index=5)
-    assert result["status"] == "error"
-    assert "out of bounds" in result["message"]
+    assert result.status == "error"
+    assert "out of bounds" in result.message

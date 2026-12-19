@@ -8,6 +8,14 @@ import pytest
 from docx import Document
 
 # Assuming document_tools.py is in src/word_mcp/tools
+from word_mcp.models.response_models import (
+    CopyDocumentResult,
+    DocumentInfo,
+    DocumentOutline,
+    DocumentText,
+    OperationResult,
+    PaginatedDocumentList,
+)
 from word_mcp.tools import document_tools
 
 
@@ -31,8 +39,8 @@ async def test_create_document(tmp_path: Path) -> None:
     result = await document_tools.create_document(
         str(file_path), title="Test Title", author="Test Author"
     )
-    assert result["status"] == "success"
-    assert isinstance(result, dict)
+    assert isinstance(result, OperationResult)
+    assert result.status == "success"
     assert os.path.exists(file_path)
 
 
@@ -40,30 +48,36 @@ async def test_create_document(tmp_path: Path) -> None:
 async def test_get_document_info(temp_docx_file: str) -> None:
     """Test getting document information."""
     result = await document_tools.get_document_info(temp_docx_file)
-    assert isinstance(result, dict)
-    assert "title" in result["properties"]
+    assert isinstance(result, DocumentInfo)
+    assert result.status == "success"
+    assert result.properties.filename == "test_document.docx"
+    assert hasattr(result.properties, "title")
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_get_document_text(temp_docx_file: str) -> None:
     """Test getting document text."""
     result = await document_tools.get_document_text(temp_docx_file)
-    assert "This is a test" in result["text"]
+    assert isinstance(result, DocumentText)
+    assert "This is a test" in result.text
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_get_document_outline(temp_docx_file: str) -> None:
     """Test getting document outline."""
     result = await document_tools.get_document_outline(temp_docx_file)
-    assert isinstance(result, dict)
+    assert isinstance(result, DocumentOutline)
+    assert len(result.paragraphs) == 1
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_list_available_documents(temp_docx_file: str, tmp_path: Path) -> None:
     """Test listing available documents."""
     result = await document_tools.list_available_documents()
-    assert result["status"] == "success"
-    assert len(result["documents"]) > 0
+    assert isinstance(result, PaginatedDocumentList)
+    assert result.status == "success"
+    assert len(result.documents) > 0
+    assert result.pagination.total == len(result.documents)
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -71,7 +85,8 @@ async def test_copy_document(temp_docx_file: str, tmp_path: Path) -> None:
     """Test copying a document."""
     dest_path = tmp_path / "copied_document.docx"
     result = await document_tools.copy_document(temp_docx_file, str(dest_path))
-    assert result["status"] == "success"
+    assert isinstance(result, CopyDocumentResult)
+    assert result.status == "success"
     assert os.path.exists(dest_path)
 
 
@@ -93,9 +108,9 @@ async def test_read_document_range_by_section_and_empty(
     res = await document_tools.read_document_range(
         str(doc_path), section_heading="Intro"
     )
-    assert res["status"] == "success"
-    assert res["section_found"] is True
-    assert [p["text"] for p in res["paragraphs"]] == [
+    assert res.status == "success"
+    assert res.section_found is True
+    assert [p.text for p in res.paragraphs] == [
         "Intro",
         "First intro paragraph.",
         "Second intro paragraph.",
@@ -104,22 +119,22 @@ async def test_read_document_range_by_section_and_empty(
     paginated = await document_tools.read_document_range(
         str(doc_path), section_heading="Intro", start_index=2
     )
-    assert paginated["status"] == "success"
-    assert [p["text"] for p in paginated["paragraphs"]] == ["Second intro paragraph."]
+    assert paginated.status == "success"
+    assert [p.text for p in paginated.paragraphs] == ["Second intro paragraph."]
 
     missing = await document_tools.read_document_range(
         str(doc_path), section_heading="NonExistent"
     )
-    assert missing["status"] == "success"
-    assert missing["section_found"] is False
-    assert missing["paragraphs"] == []
+    assert missing.status == "success"
+    assert missing.section_found is False
+    assert missing.paragraphs == []
 
     empty_path = tmp_path / "empty.docx"
     Document().save(empty_path)
     empty_res = await document_tools.read_document_range(str(empty_path))
-    assert empty_res["status"] == "success"
-    assert empty_res["paragraphs"] == []
-    assert empty_res["truncated"] is False
+    assert empty_res.status == "success"
+    assert empty_res.paragraphs == []
+    assert empty_res.truncated is False
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -137,11 +152,11 @@ async def test_read_document_range_truncates_on_max_chars(
     res = await document_tools.read_document_range(
         str(doc_path), start_index=0, max_chars=220
     )
-    assert res["status"] == "success"
-    assert res["truncated"] is True
-    assert len(res["paragraphs"]) >= 1
-    assert res["next_index"] == res["paragraphs"][-1]["index"] + 1
-    assert res["total_paragraphs"] == 10
+    assert res.status == "success"
+    assert res.truncated is True
+    assert len(res.paragraphs) >= 1
+    assert res.next_index == res.paragraphs[-1].index + 1
+    assert res.total_paragraphs == 10
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -161,12 +176,12 @@ async def test_get_document_tables_metadata_and_paginated_rows(
     doc.save(doc_path)
 
     meta = await document_tools.get_document_tables(str(doc_path))
-    assert meta["status"] == "success"
-    assert meta["total_tables"] == 1
-    assert meta["tables"][0]["row_count"] == 5
-    assert meta["tables"][0]["col_count"] == 2
-    assert meta["tables"][0]["headers"] == ["Name", "Score"]
-    assert "rows" not in meta["tables"][0]
+    assert meta.status == "success"
+    assert meta.total_tables == 1
+    assert meta.tables[0].row_count == 5
+    assert meta.tables[0].col_count == 2
+    assert meta.tables[0].headers == ["Name", "Score"]
+    assert meta.tables[0].rows is None
 
     page = await document_tools.get_document_tables(
         str(doc_path),
@@ -175,9 +190,9 @@ async def test_get_document_tables_metadata_and_paginated_rows(
         row_offset=1,
         row_limit=2,
     )
-    assert page["status"] == "success"
-    assert page["tables"][0]["rows"] == [["Item 1", "10"], ["Item 2", "20"]]
-    assert page["tables"][0]["truncated"] is True
+    assert page.status == "success"
+    assert page.tables[0].rows == [["Item 1", "10"], ["Item 2", "20"]]
+    assert page.tables[0].truncated is True
 
     bad_idx = await document_tools.get_document_tables(str(doc_path), table_index=99)
-    assert bad_idx["status"] == "error"
+    assert bad_idx.status == "error"

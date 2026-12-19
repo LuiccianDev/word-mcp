@@ -30,9 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Migrated all 43 MCP tool functions, `@tool_boundary`, and `ExceptionTool.handle_error` from `dict[str, Any]` / `.model_dump()` to concrete Pydantic response models and per-domain discriminated unions (`result_type`) in `compound` mode so FastMCP emits concrete `outputSchema` definitions across both `compound` and `full` modes.
 
 ### Removed
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.
+- Removed unused response models (`HeadingInfo`, `TableInfo`, `DocumentSummary`, `SearchReplaceResult`) and orphan exports from `word_mcp.models`.
 
 ---
 
