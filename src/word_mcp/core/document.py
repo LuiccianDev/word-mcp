@@ -5,11 +5,13 @@ This module provides functionality for document lifecycle management,
 including creation, copying, merging, and conversion.
 """
 
+import contextlib
 import os
 import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from re import Pattern
@@ -189,7 +191,8 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
         try:
             from docx2pdf import convert
 
-            convert(filename, output_filename)
+            with contextlib.redirect_stdout(sys.stderr):
+                convert(filename, output_filename)
             return output_filename
         except ImportError as exc:
             raise ConfigurationError(
@@ -246,7 +249,8 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
         try:
             from docx2pdf import convert
 
-            convert(filename, output_filename)
+            with contextlib.redirect_stdout(sys.stderr):
+                convert(filename, output_filename)
             return output_filename
         except ImportError as exc:
             raise ConfigurationError(

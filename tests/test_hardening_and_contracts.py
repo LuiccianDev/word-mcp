@@ -712,7 +712,7 @@ def test_cli_main_runs_stdio_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server_mod, "create_server", lambda: _StubServer())
 
     main()
-    assert calls == [{"transport": "stdio"}]
+    assert calls == [{"transport": "stdio", "show_banner": False}]
 
 
 def test_token_efficiency_bounds_for_search_read_and_tables(

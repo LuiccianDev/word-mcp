@@ -18,6 +18,9 @@ class TestRuntimeConfig(unittest.TestCase):
         self._orig_handlers = logger.handlers[:]
         self._orig_level = logger.level
         self._orig_propagate = logger.propagate
+        root_logger = logging.getLogger()
+        self._orig_root_handlers = root_logger.handlers[:]
+        self._orig_root_level = root_logger.level
 
     def tearDown(self) -> None:
         os.environ.clear()
@@ -26,6 +29,9 @@ class TestRuntimeConfig(unittest.TestCase):
         logger.handlers[:] = self._orig_handlers
         logger.setLevel(self._orig_level)
         logger.propagate = self._orig_propagate
+        root_logger = logging.getLogger()
+        root_logger.handlers[:] = self._orig_root_handlers
+        root_logger.setLevel(self._orig_root_level)
 
     def test_configure_logging_writes_only_to_stderr(self) -> None:
         from word_mcp.utils.logging_config import configure_logging

@@ -4,11 +4,26 @@ Main entry point for the Word Document MCP Server.
 Acts as the central controller for the MCP server that handles Word document operations.
 """
 
+from __future__ import annotations
+
+import os
+import signal
+import sys
+import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import FrameType
+from typing import Any
+
 from fastmcp import FastMCP
 
 from word_mcp import __version__
 from word_mcp.tools.register_tools import get_tool_mode, register_all_tools
-from word_mcp.utils.logging_config import configure_logging, is_dev_mode
+from word_mcp.utils.logging_config import (
+    configure_logging,
+    flush_logging_handlers,
+    is_dev_mode,
+)
 from word_mcp.utils.security import get_allowed_directories
 
 
@@ -16,6 +31,7 @@ def create_server() -> FastMCP:
     """Create and configure the Word MCP Server."""
     logger = configure_logging()
     tool_mode = get_tool_mode()
+    dev_mode = is_dev_mode()
     allowed_dirs = get_allowed_directories()
     dirs_list = "\n".join([f"- `{d}`" for d in allowed_dirs])
 
@@ -36,6 +52,20 @@ def create_server() -> FastMCP:
             "`find_text_in_document` before calling `get_document_text`."
         )
 
+    @asynccontextmanager
+    async def server_lifespan(_server: FastMCP) -> AsyncIterator[None]:
+        logger.info(
+            "Word MCP Server v%s stdio lifespan started (tool_mode=%s, dev_mode=%s)",
+            __version__,
+            tool_mode,
+            dev_mode,
+        )
+        try:
+            yield
+        finally:
+            logger.info("Word MCP Server v%s shutting down", __version__)
+            flush_logging_handlers()
+
     mcp = FastMCP(
         name="word_mcp",
         instructions=(
@@ -48,18 +78,75 @@ def create_server() -> FastMCP:
             "SHA-256 integrity hash (not a cryptographic signature). "
             "Footnote-to-endnote conversion is one-way."
         ),
+        lifespan=server_lifespan,
         on_duplicate="error",
     )
 
     register_all_tools(mcp)
-    logger.info(
-        "Starting Word MCP Server v%s (dev_mode=%s)", __version__, is_dev_mode()
-    )
+    logger.info("Starting Word MCP Server v%s (dev_mode=%s)", __version__, dev_mode)
     logger.debug("Allowed directories: %s", allowed_dirs)
 
     return mcp
 
 
+def _install_shutdown_signal_handlers() -> list[tuple[int, Any]]:
+    """Install SIGTERM handler that triggers clean asyncio shutdown on the main thread.
+
+    SIGINT is intentionally left at ``signal.default_int_handler`` so that
+    ``asyncio.Runner`` (used by ``anyio.run``) installs its own async-safe
+    cancellation handler instead of raising ``KeyboardInterrupt`` mid-coroutine.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return []
+
+    previous: list[tuple[int, Any]] = []
+
+    sigterm = getattr(signal, "SIGTERM", None)
+    if sigterm is None:
+        return previous
+
+    def _handle_sigterm(_signum: int, _frame: FrameType | None) -> None:
+        if os.name != "nt" and hasattr(signal, "SIGINT"):
+            signal.raise_signal(signal.SIGINT)
+            return
+        raise KeyboardInterrupt
+
+    try:
+        prev = signal.getsignal(sigterm)
+        signal.signal(sigterm, _handle_sigterm)
+        previous.append((int(sigterm), prev))
+    except (OSError, ValueError):
+        pass
+
+    return previous
+
+
+def _restore_signal_handlers(previous: list[tuple[int, Any]]) -> None:
+    """Restore previously installed signal handlers."""
+    for sig, handler in previous:
+        try:
+            signal.signal(sig, handler)
+        except (OSError, ValueError):
+            continue
+
+
+def run_stdio_server() -> None:
+    """Create and run the Word MCP server over stdio with lifecycle and error handling."""
+    try:
+        mcp = create_server()
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(2) from None
+
+    previous_handlers = _install_shutdown_signal_handlers()
+    try:
+        mcp.run(transport="stdio", show_banner=False)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _restore_signal_handlers(previous_handlers)
+        flush_logging_handlers()
+
+
 if __name__ == "__main__":
-    mcp = create_server()
-    mcp.run(transport="stdio")
+    run_stdio_server()

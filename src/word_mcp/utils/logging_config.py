@@ -5,10 +5,16 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from typing import TextIO
 
 
 VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _LOG_LEVEL_ALIASES = {"WARN": "WARNING"}
+_LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+
+
+class _WordMcpStderrHandler(logging.StreamHandler[TextIO]):
+    """Managed stderr StreamHandler owned by word_mcp logging configuration."""
 
 
 def is_dev_mode() -> bool:
@@ -38,15 +44,44 @@ def resolve_log_level(explicit_level: str | None = None) -> int:
 
 
 def configure_logging(log_level: str | None = None) -> logging.Logger:
-    """Configure the word_mcp logger to write exclusively to sys.stderr."""
+    """Configure word_mcp and root loggers to write exclusively to sys.stderr."""
     level = resolve_log_level(log_level)
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    )
-    root_logger = logging.getLogger("word_mcp")
-    root_logger.handlers.clear()
-    root_logger.addHandler(handler)
+    formatter = logging.Formatter(_LOG_FORMAT)
+
+    app_handler = _WordMcpStderrHandler(sys.stderr)
+    app_handler.setFormatter(formatter)
+    app_logger = logging.getLogger("word_mcp")
+    app_logger.handlers.clear()
+    app_logger.addHandler(app_handler)
+    app_logger.setLevel(level)
+    app_logger.propagate = False
+
+    root_logger = logging.getLogger()
+    for existing in list(root_logger.handlers):
+        if isinstance(existing, _WordMcpStderrHandler):
+            root_logger.removeHandler(existing)
+        elif isinstance(existing, logging.StreamHandler) and getattr(
+            existing, "stream", None
+        ) in (sys.stdout, sys.__stdout__):
+            existing.setStream(sys.stderr)
+
+    root_handler = _WordMcpStderrHandler(sys.stderr)
+    root_handler.setFormatter(formatter)
+    root_logger.addHandler(root_handler)
     root_logger.setLevel(level)
-    root_logger.propagate = False
-    return root_logger
+
+    return app_logger
+
+
+def flush_logging_handlers() -> None:
+    """Flush all handlers attached to word_mcp and root loggers as well as stderr."""
+    for target in (logging.getLogger("word_mcp"), logging.getLogger()):
+        for handler in list(target.handlers):
+            try:
+                handler.flush()
+            except Exception:
+                pass
+    try:
+        sys.stderr.flush()
+    except Exception:
+        pass
