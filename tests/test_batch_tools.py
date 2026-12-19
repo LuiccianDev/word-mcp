@@ -312,6 +312,65 @@ Texto después del salto de página.
         para_texts = [p.text for p in doc.paragraphs]
         self.assertIn("Plain quote stays a paragraph.", para_texts)
 
+    async def test_build_document_overwrites_existing_document(self) -> None:
+        """build_document must replace an existing .docx rather than appending to it."""
+        existing = Document()
+        for i in range(5):
+            existing.add_paragraph(f"Legacy paragraph {i}")
+        existing.save(self.doc_path)
+
+        result = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "paragraph", "text": "Fresh replacement paragraph"}],
+        )
+        self.assertEqual(result["status"], "success")
+
+        reloaded = Document(self.doc_path)
+        self.assertEqual(
+            [p.text for p in reloaded.paragraphs],
+            ["Fresh replacement paragraph"],
+        )
+
+    async def test_create_from_markdown_overwrites_existing_document(self) -> None:
+        """create_from_markdown must replace an existing .docx rather than appending."""
+        existing = Document()
+        existing.add_paragraph("Old content line 1")
+        existing.add_paragraph("Old content line 2")
+        existing.save(self.doc_path)
+
+        result = await batch_tools.create_from_markdown(
+            filename=self.doc_path,
+            markdown_content="# Fresh Heading\n\nFresh body paragraph.",
+        )
+        self.assertEqual(result["status"], "success")
+
+        reloaded = Document(self.doc_path)
+        texts = [p.text for p in reloaded.paragraphs]
+        self.assertNotIn("Old content line 1", texts)
+        self.assertNotIn("Old content line 2", texts)
+        self.assertIn("Fresh Heading", texts)
+        self.assertIn("Fresh body paragraph.", texts)
+
+    def test_document_context_create_mode_preserves_existing_on_error(self) -> None:
+        """A failure during mode='create' must leave the existing file intact with no temp leftovers."""
+        from word_mcp.core.document_context import document_context
+
+        existing = Document()
+        existing.add_paragraph("Original preserved content")
+        existing.save(self.doc_path)
+
+        with self.assertRaisesRegex(RuntimeError, "mid-build failure"):
+            with document_context(self.doc_path, mode="create") as doc:
+                doc.add_paragraph("Partial new content")
+                raise RuntimeError("mid-build failure")
+
+        reloaded = Document(self.doc_path)
+        self.assertEqual(
+            [p.text for p in reloaded.paragraphs], ["Original preserved content"]
+        )
+        leftovers = [p.name for p in Path(self.temp_dir.name).iterdir()]
+        self.assertEqual(leftovers, ["test_doc.docx"])
+
 
 if __name__ == "__main__":
     unittest.main()

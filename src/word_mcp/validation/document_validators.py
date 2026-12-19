@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, BinaryIO, Literal, TypeVar, cast
 
 from fastmcp.exceptions import ToolError
 
@@ -91,18 +91,22 @@ class PathRule:
     default_ext: str | None = None
     fallback_from: str | None = None
     fallback_suffix: str | None = None
+    check_ooxml: bool | None = None
 
 
-def _fast_check_ooxml_zip(path: Path) -> None:
+def _fast_check_ooxml_zip(
+    source: Path | BinaryIO, *, display_path: str | Path | None = None
+) -> None:
     """Verify OOXML ZIP container structure and decompression bounds."""
+    label: str | Path | BinaryIO = display_path if display_path is not None else source
     try:
         # Open ZipFile directly instead of zipfile.is_zipfile so OS sharing/lock
         # PermissionErrors surface as file_operation rather than looking corrupt.
-        with zipfile.ZipFile(path, "r") as zf:
+        with zipfile.ZipFile(source, "r") as zf:
             infos = zf.infolist()
             if len(infos) > MAX_ZIP_ENTRIES:
                 raise DocumentProcessingError(
-                    f"Archive '{path}' exceeds maximum entry count ({len(infos)} > {MAX_ZIP_ENTRIES}).",
+                    f"Archive '{label}' exceeds maximum entry count ({len(infos)} > {MAX_ZIP_ENTRIES}).",
                     suggestion="Reduce the number of embedded objects in the .docx archive.",
                 )
             total_uncompressed = 0
@@ -115,7 +119,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
                 total_uncompressed += info.file_size
                 if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
                     raise DocumentProcessingError(
-                        f"Archive '{path}' exceeds maximum total uncompressed size ({total_uncompressed} > {MAX_UNCOMPRESSED_BYTES}).",
+                        f"Archive '{label}' exceeds maximum total uncompressed size ({total_uncompressed} > {MAX_UNCOMPRESSED_BYTES}).",
                         suggestion="The document exceeds safe uncompressed size limits (potential ZIP bomb).",
                     )
                 if info.file_size >= RATIO_CHECK_THRESHOLD_BYTES:
@@ -128,7 +132,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
             names = {info.filename for info in infos}
     except zipfile.BadZipFile as exc:
         raise DocumentProcessingError(
-            f"File '{path}' is not a valid Word document (.docx).",
+            f"File '{label}' is not a valid Word document (.docx).",
             suggestion=(
                 "The file may be corrupt, encrypted, or a non-.docx format renamed "
                 "with a .docx extension. If encrypted, unprotect it first."
@@ -136,7 +140,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
         ) from exc
     except OSError as exc:
         raise FileOperationError(
-            f"Could not open document '{path}': {exc}",
+            f"Could not open document '{label}': {exc}",
             suggestion=(
                 "Ensure the file is not locked by Microsoft Word or another process "
                 "and that you have read permissions."
@@ -145,7 +149,7 @@ def _fast_check_ooxml_zip(path: Path) -> None:
 
     if "word/document.xml" not in names or "[Content_Types].xml" not in names:
         raise DocumentProcessingError(
-            f"File '{path}' is not a valid Word document (.docx).",
+            f"File '{label}' is not a valid Word document (.docx).",
             suggestion=(
                 "Missing required OOXML parts ('word/document.xml' or "
                 "'[Content_Types].xml') inside the .docx archive."
@@ -211,6 +215,7 @@ def validate_path(
     *,
     param_name: str = "filename",
     default_ext: str | None = None,
+    check_ooxml: bool | None = None,
 ) -> Path:
     """Enforce sandbox containment, file/dir preconditions, and fast OOXML checks."""
     if not isinstance(raw_path, str):
@@ -274,7 +279,8 @@ def validate_path(
     if policy.require_docx:
         _require_docx_suffix(resolved, param_name, is_existing=True)
 
-    if policy.check_ooxml:
+    should_check_ooxml = policy.check_ooxml if check_ooxml is None else check_ooxml
+    if should_check_ooxml:
         _fast_check_ooxml_zip(resolved)
 
     if policy.require_writeable:
@@ -411,6 +417,7 @@ def tool_boundary(
                                 rule.access,
                                 param_name=param_name,
                                 default_ext=rule.default_ext,
+                                check_ooxml=rule.check_ooxml,
                             )
                         )
                         for item in raw_val
@@ -421,6 +428,7 @@ def tool_boundary(
                         rule.access,
                         param_name=param_name,
                         default_ext=rule.default_ext,
+                        check_ooxml=rule.check_ooxml,
                     )
                     if param_name in bound.arguments:
                         bound.arguments[param_name] = str(resolved)
@@ -476,22 +484,22 @@ def tool_boundary(
 
 
 def validate_docx_read(
-    param_name: str, *, operation: str | None = None
+    param_name: str, *, operation: str | None = None, check_ooxml: bool = False
 ) -> Callable[[F], F]:
     """Boundary preset for read-only .docx tools."""
     return tool_boundary(
-        {param_name: PathRule(PathAccess.DOCX_READ)},
+        {param_name: PathRule(PathAccess.DOCX_READ, check_ooxml=check_ooxml)},
         operation=operation,
         primary_path_param=param_name,
     )
 
 
 def validate_docx_write(
-    param_name: str, *, operation: str | None = None
+    param_name: str, *, operation: str | None = None, check_ooxml: bool = False
 ) -> Callable[[F], F]:
     """Boundary preset for read-write .docx tools."""
     return tool_boundary(
-        {param_name: PathRule(PathAccess.DOCX_WRITE)},
+        {param_name: PathRule(PathAccess.DOCX_WRITE, check_ooxml=check_ooxml)},
         operation=operation,
         primary_path_param=param_name,
     )

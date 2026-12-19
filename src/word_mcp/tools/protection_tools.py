@@ -36,7 +36,7 @@ def _require_non_empty_password(password: str) -> None:
         )
 
 
-@validate_docx_write("filename")
+@validate_docx_write("filename", check_ooxml=True)
 async def protect_document(filename: str, password: str) -> dict[str, Any]:
     """Add password protection to a Word document."""
     _require_non_empty_password(password)
@@ -66,7 +66,7 @@ async def unprotect_document(filename: str, password: str) -> dict[str, Any]:
     ).model_dump()
 
 
-@validate_docx_write("filename")
+@validate_docx_write("filename", check_ooxml=True)
 async def add_restricted_editing(
     filename: str, password: str, editable_sections: list[str]
 ) -> dict[str, Any]:

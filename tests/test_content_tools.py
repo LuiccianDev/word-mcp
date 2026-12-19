@@ -117,6 +117,27 @@ async def test_search_and_replace(temp_docx_file: str) -> None:
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
+async def test_search_and_replace_zero_matches_does_not_rewrite_file(
+    temp_docx_file: str,
+) -> None:
+    """Zero-match search_and_replace must fail without rewriting disk or changing mtime."""
+    doc_path = Path(temp_docx_file)
+    stat_before = doc_path.stat()
+    bytes_before = doc_path.read_bytes()
+
+    with patch("word_mcp.core.document_context.atomic_write_target") as mock_atomic:
+        result = await content_tools.search_and_replace(
+            temp_docx_file, "nonexistent_token_xyz", "replacement"
+        )
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "validation"
+    mock_atomic.assert_not_called()
+    assert doc_path.stat().st_mtime_ns == stat_before.st_mtime_ns
+    assert doc_path.read_bytes() == bytes_before
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
 async def test_batch_edit_document_applies_ops_and_rejects_invalid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
