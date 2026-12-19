@@ -15,6 +15,11 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Inches, Length, Pt, RGBColor
 
 from word_mcp.core.styles import ensure_heading_style
+from word_mcp.validation.domain_validators import (
+    validate_font_size,
+    validate_line_spacing,
+    validate_space_after,
+)
 
 
 PAGE_SIZES: dict[str, tuple[Length, Length]] = {
@@ -248,9 +253,9 @@ def resolve_page_size(page_size: str) -> tuple[Length, Length]:
 def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None:
     """Apply profile font, spacing, and heading hierarchy across document styles."""
     font_name = str(profile["font_name"])
-    font_size = float(profile["font_size"])
-    line_spacing = float(profile["line_spacing"])
-    space_after = float(profile["space_after"])
+    font_size = validate_font_size(profile["font_size"])
+    line_spacing = validate_line_spacing(profile["line_spacing"])
+    space_after = validate_space_after(profile["space_after"])
 
     for style_name in ("Normal", "List Bullet", "List Number"):
         try:

@@ -35,11 +35,13 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
     """
     target_path = Path(target)
     parent = target_path.parent
-    if not parent.exists():
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
         raise FileOperationError(
-            f"Parent directory '{parent}' does not exist.",
-            suggestion="Ensure the target directory exists before saving.",
-        )
+            f"Cannot create parent directory '{parent}': {exc}",
+            suggestion="Verify write permissions and ensure no ancestor path is an existing file.",
+        ) from exc
 
     fd, tmp_name = tempfile.mkstemp(
         dir=str(parent),
@@ -70,22 +72,24 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
 def document_context(
     filename: str | Path, mode: str = "read"
 ) -> Generator[DocumentType, None, None]:
-    """Single-open Document lifecycle manager with atomic write on mode='write'."""
+    """Single-open Document lifecycle manager with atomic write on mode='write' or 'create'."""
     target = os.fspath(filename)
-    if mode not in ("read", "write"):
+    if mode not in ("read", "write", "create"):
         raise ValidationError(f"Unsupported document_context mode: '{mode}'.")
     if not os.path.exists(target) and mode == "read":
         raise DocumentProcessingError(f"Document not found: {target}")
 
     try:
-        if os.path.exists(target):
+        if mode == "create":
+            doc = Document()
+        elif os.path.exists(target):
             doc = Document(target)
         else:
             doc = Document()
 
         yield doc
 
-        if mode == "write":
+        if mode in ("write", "create"):
             with atomic_write_target(target) as tmp_path:
                 doc.save(str(tmp_path))
 

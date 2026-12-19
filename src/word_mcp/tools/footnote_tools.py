@@ -24,6 +24,7 @@ from word_mcp.models.response_models import (
     OperationResult,
 )
 from word_mcp.validation.document_validators import validate_docx_write
+from word_mcp.validation.domain_validators import validate_font_size
 
 
 @validate_docx_write("filename")
@@ -87,6 +88,8 @@ async def customize_footnote_style(
 ) -> dict[str, Any]:
     """Customize footnote numbering and formatting in a Word document."""
     validate_start_number(start_number)
+    if font_size is not None:
+        validate_font_size(font_size)
 
     with document_context(filename, mode="write") as doc:
         footnote_refs = find_footnote_references(doc)

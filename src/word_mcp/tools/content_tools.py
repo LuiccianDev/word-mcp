@@ -37,6 +37,10 @@ from word_mcp.validation.document_validators import (
     tool_boundary,
     validate_docx_write,
 )
+from word_mcp.validation.domain_validators import (
+    validate_image_width,
+    validate_non_empty_str,
+)
 
 
 def _validate_heading_level(level: int) -> int:
@@ -96,18 +100,17 @@ async def add_picture(
     filename: str, image_path: str, width: float | None = None
 ) -> dict[str, Any]:
     """Add an image to a Word document."""
-    if width is not None and width <= 0:
-        raise ValidationError(f"Width must be positive, got {width}")
+    validated_width = validate_image_width(width) if width is not None else None
 
     with document_context(filename, mode="write") as doc:
-        result = core_add_picture(doc, image_path, width=width)
+        result = core_add_picture(doc, image_path, width=validated_width)
 
     return PictureResult(
         status="success",
         filename=filename,
         image_name=result["image_name"],
         image_path=image_path,
-        width_inches=width,
+        width_inches=validated_width,
         message=f"Picture '{result['image_name']}' added to {filename}",
     ).model_dump()
 
@@ -210,10 +213,22 @@ async def add_hyperlink(
     bookmark: str | None = None,
 ) -> dict[str, Any]:
     """Add a hyperlink to a specific paragraph in a document."""
-    with document_context(filename, mode="write") as doc:
-        core_add_hyperlink(doc, paragraph_index, text, url=url, bookmark=bookmark)
+    cleaned_text = validate_non_empty_str(text, "text")
+    if (url is not None) == (bookmark is not None):
+        raise ValidationError(
+            "Must provide exactly one of 'url' or 'bookmark'.",
+            suggestion="Provide either 'url' for an external link or 'bookmark' for an internal link, not both.",
+        )
+    cleaned_bookmark = (
+        validate_non_empty_str(bookmark, "bookmark") if bookmark is not None else None
+    )
 
-    target = url if url else f"bookmark: {bookmark}"
+    with document_context(filename, mode="write") as doc:
+        core_add_hyperlink(
+            doc, paragraph_index, cleaned_text, url=url, bookmark=cleaned_bookmark
+        )
+
+    target = url if url is not None else f"bookmark: {cleaned_bookmark}"
     return {
         "status": "success",
         "message": f"Hyperlink to {target} added to paragraph {paragraph_index} in {filename}",
@@ -226,12 +241,13 @@ async def add_bookmark(
     filename: str, paragraph_index: int, name: str
 ) -> dict[str, Any]:
     """Add a bookmark to a specific paragraph to enable internal linking."""
+    cleaned_name = validate_non_empty_str(name, "name")
     with document_context(filename, mode="write") as doc:
-        core_add_bookmark(doc, paragraph_index, name)
+        core_add_bookmark(doc, paragraph_index, cleaned_name)
 
     return {
         "status": "success",
-        "message": f"Bookmark '{name}' added to paragraph {paragraph_index} in {filename}",
+        "message": f"Bookmark '{cleaned_name}' added to paragraph {paragraph_index} in {filename}",
         "filename": filename,
     }
 

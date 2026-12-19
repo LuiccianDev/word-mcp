@@ -53,7 +53,7 @@ async def build_document(
     assert filename is not None
     validate_batch_elements(elements)
     target = filename
-    with document_context(target, mode="write") as doc:
+    with document_context(target, mode="create") as doc:
         res = core_build_document(
             doc=doc,
             title=title,
@@ -110,7 +110,7 @@ async def create_from_markdown(
     """Create a styled Word document directly from Markdown text in a single pass."""
     assert filename is not None
     target = filename
-    with document_context(target, mode="write") as doc:
+    with document_context(target, mode="create") as doc:
         res = core_create_from_markdown(
             doc=doc,
             markdown_content=markdown_content,

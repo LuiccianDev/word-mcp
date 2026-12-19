@@ -26,6 +26,10 @@ from word_mcp.models.response_models import (
     TextFormatResult,
 )
 from word_mcp.validation.document_validators import validate_docx_write
+from word_mcp.validation.domain_validators import (
+    validate_font_size,
+    validate_non_empty_str,
+)
 
 
 @validate_docx_write("filename")
@@ -45,7 +49,10 @@ async def format_text(
     p_index = int(paragraph_index)
     s_pos = int(start_pos)
     e_pos = int(end_pos)
-    f_size = int(font_size) if font_size is not None else None
+    f_size: int | float | None = None
+    if font_size is not None:
+        validated_size = validate_font_size(font_size)
+        f_size = font_size if isinstance(font_size, int) else validated_size
 
     with document_context(filename, mode="write") as doc:
         result = core_format_text(
@@ -83,13 +90,18 @@ async def create_custom_style(
     base_style: str | None = None,
 ) -> dict[str, Any]:
     """Create a custom style in the document."""
+    cleaned_style_name = validate_non_empty_str(style_name, "style_name")
+
     font_properties: dict[str, Any] = {}
     if bold is not None:
         font_properties["bold"] = bold
     if italic is not None:
         font_properties["italic"] = italic
     if font_size is not None:
-        font_properties["size"] = font_size
+        validated_size = validate_font_size(font_size)
+        font_properties["size"] = (
+            font_size if isinstance(font_size, int) else validated_size
+        )
     if font_name is not None:
         font_properties["name"] = font_name
     if color is not None:
@@ -98,7 +110,7 @@ async def create_custom_style(
     with document_context(filename, mode="write") as doc:
         create_style(
             doc,
-            style_name,
+            cleaned_style_name,
             WD_STYLE_TYPE.PARAGRAPH,
             base_style=base_style,
             font_props=font_properties,
@@ -107,10 +119,10 @@ async def create_custom_style(
     return StyleResult(
         status="success",
         filename=filename,
-        style_name=style_name,
+        style_name=cleaned_style_name,
         style_type="PARAGRAPH",
         font_properties=font_properties,
-        message=f"Style '{style_name}' created successfully.",
+        message=f"Style '{cleaned_style_name}' created successfully.",
     ).model_dump()
 
 

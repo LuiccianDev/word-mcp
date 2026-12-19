@@ -13,6 +13,9 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.run import Run
 
+from word_mcp.exception import ValidationError
+from word_mcp.validation.domain_validators import validate_non_empty_str
+
 
 ALLOWED_URL_SCHEMES: tuple[str, ...] = ("http", "https", "mailto")
 
@@ -21,19 +24,31 @@ def validate_hyperlink_url(url: str) -> str:
     """Validate that an external hyperlink uses a safe scheme (http, https, or mailto)."""
     cleaned = url.strip()
     if not cleaned or any(ord(ch) < 32 for ch in cleaned) or "\\" in cleaned:
-        raise ValueError(
-            f"Unsupported or unsafe hyperlink URL '{url}'. Only http://, https://, and mailto: URLs are permitted."
+        raise ValidationError(
+            f"Unsupported or unsafe hyperlink URL '{url}'. Only http://, https://, and mailto: URLs are permitted.",
+            suggestion="Provide a valid http://, https://, or mailto: URL.",
+            details={"param": "url"},
         )
     parsed = urlsplit(cleaned)
     scheme = parsed.scheme.lower()
     if scheme not in ALLOWED_URL_SCHEMES:
-        raise ValueError(
-            f"Unsupported hyperlink scheme '{parsed.scheme or 'none'}'. Only http://, https://, and mailto: URLs are permitted."
+        raise ValidationError(
+            f"Unsupported hyperlink scheme '{parsed.scheme or 'none'}'. Only http://, https://, and mailto: URLs are permitted.",
+            suggestion="Use an http://, https://, or mailto: URL.",
+            details={"param": "url"},
         )
     if scheme in ("http", "https") and not parsed.netloc:
-        raise ValueError(f"Hyperlink URL '{url}' must include a host.")
+        raise ValidationError(
+            f"Hyperlink URL '{url}' must include a host.",
+            suggestion="Provide a complete URL including host (e.g., https://example.com).",
+            details={"param": "url"},
+        )
     if scheme == "mailto" and not (parsed.path or parsed.netloc):
-        raise ValueError(f"Mailto hyperlink '{url}' must include an address.")
+        raise ValidationError(
+            f"Mailto hyperlink '{url}' must include an address.",
+            suggestion="Provide a valid email address (e.g., mailto:user@example.com).",
+            details={"param": "url"},
+        )
     return cleaned
 
 
@@ -45,13 +60,14 @@ def core_add_bookmark(doc: Document, paragraph_index: int, name: str) -> None:
         paragraph_index: Index of the paragraph.
         name: The name of the bookmark.
     """
+    cleaned_name = validate_non_empty_str(name, "name")
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
         raise IndexError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
 
     # Clean the name to be a valid xml id (no spaces)
-    name = name.replace(" ", "_")
+    name = cleaned_name.replace(" ", "_")
 
     existing_ids = [
         int(el.get(qn("w:id"), "0"))
@@ -89,30 +105,41 @@ def core_add_hyperlink(
         url: The external URL.
         bookmark: The internal bookmark name to link to.
     """
+    cleaned_text = validate_non_empty_str(text, "text")
+    if (url is not None) == (bookmark is not None):
+        raise ValidationError(
+            "Must provide exactly one of 'url' or 'bookmark'.",
+            suggestion="Provide either 'url' for an external link or 'bookmark' for an internal link, not both.",
+        )
+
+    safe_url: str | None = None
+    bookmark_cleaned: str | None = None
+    if url is not None:
+        safe_url = validate_hyperlink_url(url)
+    elif bookmark is not None:
+        bookmark_cleaned = validate_non_empty_str(bookmark, "bookmark").replace(
+            " ", "_"
+        )
+
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
         raise IndexError(f"Paragraph index {paragraph_index} out of range.")
 
     paragraph = doc.paragraphs[paragraph_index]
 
-    if bool(url) == bool(bookmark):
-        raise ValueError("Must provide exactly one of 'url' or 'bookmark'")
-
     # Create the w:hyperlink tag
     hyperlink = OxmlElement("w:hyperlink")
 
-    if url:
-        safe_url = validate_hyperlink_url(url)
+    if safe_url is not None:
         part = paragraph.part
         r_id = part.relate_to(safe_url, RT.HYPERLINK, is_external=True)
         hyperlink.set(qn("r:id"), r_id)
-    elif bookmark:
+    elif bookmark_cleaned is not None:
         # Link to internal bookmark
-        bookmark_cleaned = bookmark.replace(" ", "_")
         hyperlink.set(qn("w:anchor"), bookmark_cleaned)
 
     # Create a new run with the text
     new_run = Run(OxmlElement("w:r"), paragraph)
-    new_run.text = text
+    new_run.text = cleaned_text
 
     # Optional: styling
     new_run.font.color.rgb = None

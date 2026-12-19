@@ -180,10 +180,15 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
     if not os.path.isabs(output_filename):
         output_filename = os.path.abspath(output_filename)
 
+    system = platform.system()
+    if system not in ("Windows", "Linux", "Darwin"):
+        raise ConfigurationError(
+            f"Unsupported platform for PDF conversion: {system}",
+            suggestion="Run PDF conversion on Windows, macOS, or Linux.",
+        )
+
     output_dir = os.path.dirname(output_filename) or os.path.abspath(".")
     os.makedirs(output_dir, exist_ok=True)
-
-    system = platform.system()
 
     if system == "Windows":
         try:

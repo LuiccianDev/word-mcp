@@ -26,6 +26,10 @@ from word_mcp.validation.document_validators import (
     validate_file_read,
     validate_file_write,
 )
+from word_mcp.validation.domain_validators import (
+    validate_non_empty_str,
+    validate_non_empty_str_list,
+)
 
 
 def _require_non_empty_password(password: str) -> None:
@@ -72,18 +76,19 @@ async def add_restricted_editing(
 ) -> dict[str, Any]:
     """Add restricted editing to a Word document."""
     _require_non_empty_password(password)
-    if not editable_sections:
-        raise ValidationError(
-            "No editable sections specified.",
-            suggestion="Provide a non-empty list of editable section names.",
-        )
+    cleaned_sections = validate_non_empty_str_list(
+        editable_sections,
+        "editable_sections",
+        empty_message="No editable sections specified.",
+        suggestion="Provide a non-empty list of non-empty editable section names.",
+    )
 
     password_hash = hash_password(password)
     core_add_protection_info(
         filename,
         protection_type="restricted",
         password_hash=password_hash,
-        sections=editable_sections,
+        sections=cleaned_sections,
     )
 
     return ProtectionResult(
@@ -91,7 +96,7 @@ async def add_restricted_editing(
         filename=filename,
         protection_type="restricted",
         success=True,
-        message=f"Restricted editing applied. Editable: {', '.join(editable_sections)}",
+        message=f"Restricted editing applied. Editable: {', '.join(cleaned_sections)}",
     ).model_dump()
 
 
@@ -100,13 +105,14 @@ async def add_digital_signature(
     filename: str, signer_name: str, reason: str | None = None
 ) -> dict[str, Any]:
     """Add a digital signature to a Word document."""
+    cleaned_signer = validate_non_empty_str(signer_name, "signer_name")
     _resolve_metadata_path(filename)
     with document_context(filename, mode="write") as doc:
-        signature_info = core_create_signature_info(doc, signer_name, reason)
+        signature_info = core_create_signature_info(doc, cleaned_signer, reason)
 
         doc.add_paragraph("")
         sig_para = doc.add_paragraph()
-        sig_para.add_run(f"Digitally signed by: {signer_name}").bold = True
+        sig_para.add_run(f"Digitally signed by: {cleaned_signer}").bold = True
         if reason:
             sig_para.add_run(f"\nReason: {reason}")
         sig_para.add_run(

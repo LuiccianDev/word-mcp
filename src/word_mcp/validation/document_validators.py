@@ -25,7 +25,7 @@ from word_mcp.exception.exception_core import (
     ValidationError,
 )
 from word_mcp.exception.exception_tools import ExceptionTool
-from word_mcp.utils.security import resolve_sandboxed_path
+from word_mcp.utils.security import get_allowed_directories, resolve_sandboxed_path
 
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -154,16 +154,51 @@ def _fast_check_ooxml_zip(path: Path) -> None:
 
 
 def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
-    """Check if a file is writeable or can be created in its parent directory."""
+    """Check if a file is writeable or can be created under the nearest existing sandbox ancestor."""
     try:
         path = Path(path_value).resolve()
         parent = path.parent
-        if not parent.exists():
+        if parent.exists():
+            if not parent.is_dir():
+                return False, f"Parent path '{parent}' is not a directory."
+            if not os.access(parent, os.W_OK):
+                return False, f"Parent directory '{parent}' is not writeable."
+            if path.exists() and not os.access(path, os.W_OK):
+                return False, f"File '{path}' is not writeable."
+            return True, ""
+
+        allowed_roots = [Path(d).resolve() for d in get_allowed_directories()]
+        matching_roots = [
+            root for root in allowed_roots if path == root or path.is_relative_to(root)
+        ]
+
+        ancestor = parent
+        while not ancestor.exists():
+            if ancestor == ancestor.parent:
+                break
+            if matching_roots and not any(
+                ancestor == root or ancestor.is_relative_to(root)
+                for root in matching_roots
+            ):
+                return (
+                    False,
+                    f"No existing ancestor directory within allowed directories for '{path}'.",
+                )
+            ancestor = ancestor.parent
+
+        if not ancestor.exists():
             return False, f"Parent directory '{parent}' does not exist."
-        if not os.access(parent, os.W_OK):
-            return False, f"Parent directory '{parent}' is not writeable."
-        if path.exists() and not os.access(path, os.W_OK):
-            return False, f"File '{path}' is not writeable."
+        if matching_roots and not any(
+            ancestor == root or ancestor.is_relative_to(root) for root in matching_roots
+        ):
+            return (
+                False,
+                f"No existing ancestor directory within allowed directories for '{path}'.",
+            )
+        if not ancestor.is_dir():
+            return False, f"Ancestor path '{ancestor}' is not a directory."
+        if not os.access(ancestor, os.W_OK):
+            return False, f"Parent directory '{ancestor}' is not writeable."
         return True, ""
     except Exception as exc:
         return False, str(exc)
@@ -234,7 +269,6 @@ def validate_path(
                 suggestion=f"Provide a file path rather than a directory for '{param_name}'.",
                 details={"param": param_name},
             )
-        resolved.parent.mkdir(parents=True, exist_ok=True)
         if policy.require_writeable:
             _ensure_writeable(resolved)
         return resolved

@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upgraded locked dependencies (`fastmcp 4.2.6`, `mcp 2.3.0`, `cryptography 50.0.2`, `lxml 6.1.3`, `msoffcrypto-tool 6.1.0`, `starlette 1.10.0`, `pillow 13.0.0`) to resolve all 179 `pip-audit` advisories.
 
 ### Fixed
+- Centralized finite numeric and non-empty string domain validators (`word_mcp.validation.domain_validators`) across typography presets, text formatting, custom styles, batch elements, image widths, bookmarks, hyperlinks, and protection tools so invalid ranges, `NaN`, `inf`, and whitespace-only inputs return canonical `ValidationError` responses without mutating documents.
+- Removed eager parent directory creation from `validate_path`, checked write permissions against the nearest existing sandbox ancestor, deferred directory creation to `atomic_write_target` and PDF conversion start, and added `mode="create"` to `document_context` so `build_document` and `create_from_markdown` cleanly overwrite existing `.docx` files.
 - Replaced `print()` warnings in `core/styles.py` with `logger.warning` so `stdio` JSON-RPC framing is never corrupted, and normalized hex color / `Pt()` size handling in `create_style`.
 - Enforced resource caps on table dimensions, batch elements, list nesting depth, and footnote `start_number`, and wired `font_name`/`font_size` in `customize_footnote_style`.
 - Preserved sibling run styling in `core_format_text`, supported cross-run and header/footer replacement with accurate counts in `core_find_and_replace_text`, and preserved multi-run formatting and interleaved table order in `core_merge_documents`.

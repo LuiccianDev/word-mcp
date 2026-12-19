@@ -11,6 +11,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from word_mcp.core.styles import DEFAULT_SETTINGS
+from word_mcp.validation.domain_validators import validate_font_size
 
 
 def _resolve_color(color: str) -> tuple[RGBColor, str]:
@@ -55,10 +56,14 @@ def core_format_text(
     italic: bool | None = None,
     underline: bool | None = None,
     color: str | None = None,
-    font_size: int | None = None,
+    font_size: int | float | None = None,
     font_name: str | None = None,
 ) -> dict[str, Any]:
     """Format a specific range of text within a paragraph without dropping sibling styling."""
+    validated_font_size = (
+        validate_font_size(font_size) if font_size is not None else None
+    )
+
     if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
         raise IndexError(f"Paragraph index {paragraph_index} is out of range.")
 
@@ -104,11 +109,13 @@ def core_format_text(
     if color:
         resolved_rgb, color_label = _resolve_color(color)
         formatting_applied["color"] = color_label
-    if font_size is not None:
-        formatting_applied["font_size"] = font_size
+    if validated_font_size is not None:
+        formatting_applied["font_size"] = (
+            font_size if isinstance(font_size, int) else validated_font_size
+        )
     if font_name:
         formatting_applied["font_name"] = font_name
-    target_pt = Pt(font_size) if font_size is not None else None
+    target_pt = Pt(validated_font_size) if validated_font_size is not None else None
 
     cursor = 0
     for r_text, r_bold, r_italic, r_underline, r_fname, r_fsize, r_color in snapshots:

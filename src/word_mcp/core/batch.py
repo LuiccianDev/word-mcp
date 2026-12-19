@@ -30,6 +30,13 @@ from word_mcp.core.presets import (
 )
 from word_mcp.core.tables import validate_table_dimensions
 from word_mcp.validation.document_validators import PathAccess, validate_path
+from word_mcp.validation.domain_validators import (
+    validate_font_size,
+    validate_image_width,
+    validate_line_spacing,
+    validate_margins,
+    validate_space_after,
+)
 
 
 MAX_BATCH_ELEMENTS = 5_000
@@ -203,6 +210,12 @@ def apply_document_settings(
         raise ValueError("Orientation must be 'portrait' or 'landscape'")
 
     width, height = resolve_page_size(str(config.get("page_size", "letter")))
+    config["font_size"] = validate_font_size(config["font_size"])
+    config["line_spacing"] = validate_line_spacing(config["line_spacing"])
+    config["space_after"] = validate_space_after(config["space_after"])
+    validated_margins = validate_margins(config.get("margins", {}))
+    config["margins"] = validated_margins
+
     apply_profile_typography(doc, config)
 
     # Configure sections (page size, margins, orientation, headers/footers)
@@ -217,15 +230,14 @@ def apply_document_settings(
             section.page_width = min(width, height)
             section.page_height = max(width, height)
 
-        m = config.get("margins", {})
-        if "top" in m:
-            section.top_margin = Cm(float(m["top"]))
-        if "bottom" in m:
-            section.bottom_margin = Cm(float(m["bottom"]))
-        if "left" in m:
-            section.left_margin = Cm(float(m["left"]))
-        if "right" in m:
-            section.right_margin = Cm(float(m["right"]))
+        if "top" in validated_margins:
+            section.top_margin = Cm(validated_margins["top"])
+        if "bottom" in validated_margins:
+            section.bottom_margin = Cm(validated_margins["bottom"])
+        if "left" in validated_margins:
+            section.left_margin = Cm(validated_margins["left"])
+        if "right" in validated_margins:
+            section.right_margin = Cm(validated_margins["right"])
 
         if header_text:
             header_para = section.header.paragraphs[0]
@@ -372,6 +384,15 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         return "heading"
 
     elif elem_type == "paragraph":
+        space_after_val = (
+            validate_space_after(elem["space_after"]) if "space_after" in elem else None
+        )
+        line_spacing_val = (
+            validate_line_spacing(elem["line_spacing"])
+            if "line_spacing" in elem
+            else None
+        )
+
         text = elem.get("text", "")
         p = doc.add_paragraph()
         add_inline_formatted_text(p, text)
@@ -380,10 +401,10 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         if align in ALIGNMENT_MAP:
             p.alignment = ALIGNMENT_MAP[align]
 
-        if "space_after" in elem:
-            p.paragraph_format.space_after = Pt(float(elem["space_after"]))
-        if "line_spacing" in elem:
-            p.paragraph_format.line_spacing = float(elem["line_spacing"])
+        if space_after_val is not None:
+            p.paragraph_format.space_after = Pt(space_after_val)
+        if line_spacing_val is not None:
+            p.paragraph_format.line_spacing = line_spacing_val
         if elem.get("bold"):
             for run in p.runs:
                 run.bold = True
@@ -483,16 +504,19 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         )
 
         width = elem.get("width")
-        if width is not None and float(width) <= 0:
-            raise ValueError(f"Image width must be positive, got {width}")
+        validated_width = (
+            validate_image_width(width, param_name="image.width")
+            if width is not None
+            else None
+        )
 
         p = doc.add_paragraph()
         align_str = str(elem.get("alignment", "center")).lower()
         if align_str in ALIGNMENT_MAP:
             p.alignment = ALIGNMENT_MAP[align_str]
         run = p.add_run()
-        if width is not None:
-            run.add_picture(str(resolved_img), width=Inches(float(width)))
+        if validated_width is not None:
+            run.add_picture(str(resolved_img), width=Inches(validated_width))
         else:
             run.add_picture(str(resolved_img))
 
