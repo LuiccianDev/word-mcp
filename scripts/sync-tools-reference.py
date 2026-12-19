@@ -55,7 +55,8 @@ def registered_tools() -> dict[str, Callable[..., Any]]:
 
 def canonical_signature(fn: Callable[..., Any]) -> str:
     """Render a stable single-line signature for documentation."""
-    return f"{fn.__name__}{inspect.signature(fn, eval_str=True)}"
+    rendered = f"{fn.__name__}{inspect.signature(fn, eval_str=True)}"
+    return re.sub(r"(?<!typing\.)\bAny\b", "typing.Any", rendered)
 
 
 def render_signature_block(fn: Callable[..., Any]) -> str:
