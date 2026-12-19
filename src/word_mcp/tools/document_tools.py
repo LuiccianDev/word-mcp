@@ -6,6 +6,7 @@ Word documents with security checks for file system access.
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -37,6 +38,9 @@ from word_mcp.validation.document_validators import (
     validate_docx_create,
     validate_docx_read,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @validate_docx_create("filename")
@@ -118,11 +122,22 @@ async def list_available_documents(
     for search_dir in search_directories:
         if not os.path.exists(search_dir):
             continue
+        if not os.path.isdir(search_dir):
+            logger.warning(
+                "Skipping non-directory path while listing documents: %s", search_dir
+            )
+            continue
+
+        try:
+            entries = os.listdir(search_dir)
+        except OSError as exc:
+            logger.warning(
+                "Unable to list documents in directory '%s': %s", search_dir, exc
+            )
+            continue
 
         docx_files = [
-            f
-            for f in os.listdir(search_dir)
-            if f.lower().endswith(".docx") and not f.startswith("~$")
+            f for f in entries if f.lower().endswith(".docx") and not f.startswith("~$")
         ]
         for file in sorted(docx_files):
             file_path = os.path.join(search_dir, file)

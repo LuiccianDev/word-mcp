@@ -2,13 +2,13 @@
 Register all tools with the MCP server.
 """
 
-import os
 from collections.abc import Callable
 from typing import Any
 
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from word_mcp.config import resolve_tool_mode
 from word_mcp.tools import (
     batch_tools,
     content_tools,
@@ -21,37 +21,19 @@ from word_mcp.tools import (
 from word_mcp.tools.compound_tools import register_compound_tools
 
 
-_TOOL_MODE_ALIASES: dict[str, str] = {
-    "compound": "compound",
-    "full": "full",
-    "granular": "full",
-}
-
-
 def get_tool_mode() -> str:
     """Return normalized tool registration mode from WORD_MCP_TOOLS.
 
     Reads ``WORD_MCP_TOOLS`` (falling back to legacy ``WORD_MCP_TOOL_MODE``)
     and defaults to ``compound`` (9 tools).
     """
-    raw_mode = (
-        os.environ.get("WORD_MCP_TOOLS")
-        or os.environ.get("WORD_MCP_TOOL_MODE")
-        or "compound"
-    )
-    mode = raw_mode.strip().lower()
-    normalized = _TOOL_MODE_ALIASES.get(mode)
-    if normalized is None:
-        raise ValueError(
-            f"Invalid WORD_MCP_TOOLS={mode!r}. "
-            "Expected one of: compound, full (alias: granular)"
-        )
-    return normalized
+    return resolve_tool_mode()
 
 
-def register_all_tools(mcp: FastMCP) -> None:
+def register_all_tools(mcp: FastMCP, *, tool_mode: str | None = None) -> None:
     """Register tools with the MCP server according to WORD_MCP_TOOLS."""
-    if get_tool_mode() == "compound":
+    active_mode = tool_mode if tool_mode is not None else get_tool_mode()
+    if active_mode == "compound":
         register_compound_tools(mcp)
         return
 

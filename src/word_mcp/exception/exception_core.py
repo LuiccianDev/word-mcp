@@ -112,10 +112,12 @@ class StyleError(_ContextualErrorMixin, Exception):
         self._init_context(suggestion=suggestion, details=details)
 
 
-class ConfigurationError(_ContextualErrorMixin, Exception):
+class ConfigurationError(_ContextualErrorMixin, ValueError):
     """Raised when there is a configuration error in the application.
 
-    This includes missing or invalid configuration settings.
+    Inherits from ValueError so callers catching either ConfigurationError or
+    ValueError handle invalid environment configuration consistently while
+    mapping explicitly to 'configuration' in ExceptionTool.
     """
 
     def __init__(
