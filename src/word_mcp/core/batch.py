@@ -29,7 +29,11 @@ from word_mcp.core.presets import (
     resolve_profile,
 )
 from word_mcp.core.tables import validate_table_dimensions
-from word_mcp.validation.document_validators import PathAccess, validate_path
+from word_mcp.validation.document_validators import (
+    PathAccess,
+    validate_image_header,
+    validate_path,
+)
 
 
 MAX_BATCH_ELEMENTS = 5_000
@@ -485,6 +489,8 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         width = elem.get("width")
         if width is not None and float(width) <= 0:
             raise ValueError(f"Image width must be positive, got {width}")
+
+        validate_image_header(resolved_img)
 
         p = doc.add_paragraph()
         align_str = str(elem.get("alignment", "center")).lower()

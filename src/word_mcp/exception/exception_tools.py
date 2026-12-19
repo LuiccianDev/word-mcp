@@ -10,6 +10,7 @@ import logging
 import sys
 from typing import Any
 
+from docx.image.exceptions import UnrecognizedImageError
 from docx.opc.exceptions import PackageNotFoundError
 
 from ..models.response_models import OperationError
@@ -67,6 +68,11 @@ class ExceptionTool:
             "error_type": "validation",
             "recoverable": False,
         },
+        UnrecognizedImageError: {
+            "error_type": "validation",
+            "recoverable": False,
+            "default_message": "Unsupported or unrecognized image format.",
+        },
         PackageNotFoundError: {
             "error_type": "document_processing",
             "recoverable": True,
@@ -103,10 +109,11 @@ class ExceptionTool:
 
         for exc_class, info in ExceptionTool.EXCEPTION_MAPPING.items():
             if issubclass(exc_type, exc_class):
+                message = str(exception) or info.get("default_message", "")
                 return {
                     "error_type": info["error_type"],
                     "recoverable": info["recoverable"],
-                    "message": str(exception),
+                    "message": message,
                 }
 
         return {
@@ -196,6 +203,11 @@ class ExceptionTool:
     @staticmethod
     def _get_suggestion(error_type: str, exception: Exception) -> str | None:
         """Get a helpful suggestion based on error type."""
+        if isinstance(exception, UnrecognizedImageError):
+            return (
+                "Provide a valid image file in a supported format "
+                "(PNG, JPEG, GIF, TIFF, or BMP)."
+            )
         suggestions = {
             "security_violation": (
                 "Move the target file into an allowed directory or configure "

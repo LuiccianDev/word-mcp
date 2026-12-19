@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- Enforced file size bounds on `FILE_READ_SHALLOW` / `FILE_WRITE_SHALLOW` (100 MiB) and `SANDBOX_FILE_READ` (25 MiB) in `validate_path`, added 32-byte `docx.image.SIGNATURES` header validation for `add_picture` and batch `image` elements, and mapped `UnrecognizedImageError` to canonical `validation` errors.
+- Streamed `msoffcrypto` encryption and decryption directly to `atomic_write_target` temporary files with bounded writes (`MAX_UNCOMPRESSED_BYTES`), staged `_fast_check_ooxml_zip` validation before `os.replace` in `core_unprotect_document`, and switched `core_verify_document_protection` to `load_key(..., verify_password=True)` without full-file `io.BytesIO` buffering.
 - Rejected Win32 device prefixes, unauthorized UNC network paths, and Windows reserved DOS device names in `resolve_sandboxed_path` before filesystem resolution.
 - Added OOXML ZIP container entry count, uncompressed size, and compression ratio bounds in `_fast_check_ooxml_zip` to prevent ZIP bomb memory exhaustion.
 - Enforced `WORD_MCP_DIRS` sandbox containment, symlink rejection, and 64 KiB size limits on `.protection` sidecar reads/deletes, and bounded PBKDF2 iterations (`100_000..2_000_000`).

@@ -35,6 +35,9 @@ MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_SINGLE_ENTRY_BYTES = 50 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 100
 RATIO_CHECK_THRESHOLD_BYTES = 1024 * 1024
+MAX_IMAGE_BYTES = 25 * 1024 * 1024
+IMAGE_HEADER_READ_BYTES = 32
+SUPPORTED_IMAGE_FORMATS = "PNG, JPEG, GIF, TIFF, BMP"
 
 
 class PathAccess(StrEnum):
@@ -56,6 +59,7 @@ class _AccessPolicy:
     require_docx: bool = False
     check_ooxml: bool = False
     require_writeable: bool = False
+    max_bytes: int | None = None
 
 
 _ACCESS_POLICIES: dict[PathAccess, _AccessPolicy] = {
@@ -68,11 +72,18 @@ _ACCESS_POLICIES: dict[PathAccess, _AccessPolicy] = {
     PathAccess.DOCX_CREATE: _AccessPolicy(
         kind="create_file", require_docx=True, require_writeable=True
     ),
-    PathAccess.FILE_READ_SHALLOW: _AccessPolicy(kind="read_file", require_docx=True),
-    PathAccess.FILE_WRITE_SHALLOW: _AccessPolicy(
-        kind="read_file", require_docx=True, require_writeable=True
+    PathAccess.FILE_READ_SHALLOW: _AccessPolicy(
+        kind="read_file", require_docx=True, max_bytes=MAX_UNCOMPRESSED_BYTES
     ),
-    PathAccess.SANDBOX_FILE_READ: _AccessPolicy(kind="read_file"),
+    PathAccess.FILE_WRITE_SHALLOW: _AccessPolicy(
+        kind="read_file",
+        require_docx=True,
+        require_writeable=True,
+        max_bytes=MAX_UNCOMPRESSED_BYTES,
+    ),
+    PathAccess.SANDBOX_FILE_READ: _AccessPolicy(
+        kind="read_file", max_bytes=MAX_IMAGE_BYTES
+    ),
     PathAccess.SANDBOX_FILE_WRITE: _AccessPolicy(
         kind="create_file", require_writeable=True
     ),
@@ -151,6 +162,33 @@ def _fast_check_ooxml_zip(path: Path) -> None:
                 "'[Content_Types].xml') inside the .docx archive."
             ),
         )
+
+
+def validate_image_header(path: str | Path) -> None:
+    """Verify the file begins with a python-docx supported image signature."""
+    from docx.image import SIGNATURES
+
+    try:
+        with open(path, "rb") as f:
+            header = f.read(IMAGE_HEADER_READ_BYTES)
+    except OSError as exc:
+        raise FileOperationError(
+            f"Could not read image file '{path}': {exc}",
+            suggestion="Verify the image file exists and has read permissions.",
+        ) from exc
+
+    for _cls, offset, signature_bytes in SIGNATURES:
+        end = offset + len(signature_bytes)
+        if header[offset:end] == signature_bytes:
+            return
+
+    raise ValidationError(
+        f"File '{path}' is not a supported image format.",
+        suggestion=(
+            f"Provide a valid image file in one of the supported formats: "
+            f"{SUPPORTED_IMAGE_FORMATS}."
+        ),
+    )
 
 
 def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
@@ -273,6 +311,28 @@ def validate_path(
 
     if policy.require_docx:
         _require_docx_suffix(resolved, param_name, is_existing=True)
+
+    if policy.max_bytes is not None:
+        try:
+            file_size = resolved.stat().st_size
+        except OSError as exc:
+            raise FileOperationError(
+                f"Could not inspect file '{resolved}': {exc}",
+                suggestion="Verify the file exists and has read permissions.",
+            ) from exc
+        if file_size > policy.max_bytes:
+            raise DocumentProcessingError(
+                f"File '{resolved}' exceeds maximum allowed size ({file_size} > {policy.max_bytes} bytes).",
+                suggestion=(
+                    f"Use a file smaller than {policy.max_bytes // (1024 * 1024)} MiB "
+                    f"for '{param_name}'."
+                ),
+                details={
+                    "param": param_name,
+                    "size_bytes": file_size,
+                    "max_bytes": policy.max_bytes,
+                },
+            )
 
     if policy.check_ooxml:
         _fast_check_ooxml_zip(resolved)
