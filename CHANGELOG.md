@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Added default pagination limits (`max_paragraphs=100`, `offset=0`, `headings_only=False`) to `get_document_outline` / `core_get_document_structure` and (`max_chars=20000`, `offset=0`, capped at `50000`) to `get_document_text` / `core_extract_document_text` with continuation metadata (`truncated`, `next_offset`), and refactored `list_available_documents` to use `os.scandir` with lazy path resolution and `stat()` per page.
 
 ### Removed
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.
