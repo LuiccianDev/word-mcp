@@ -794,3 +794,159 @@ def test_token_efficiency_bounds_for_search_read_and_tables(
     total_returned_rows = sum(len(t["rows"]) for t in tables_res["tables"])
     assert total_returned_rows == MAX_BULK_TABLE_ROWS_TOTAL
     assert tables_res["tables"][-1]["truncated"] is True
+
+
+def test_relative_paths_anchor_to_primary_allowed_dir_independent_of_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from word_mcp.exception.exception_core import SecurityError
+    from word_mcp.utils.security import resolve_sandboxed_path
+    from word_mcp.validation.document_validators import PathAccess, validate_path
+
+    primary_dir = tmp_path / "primary"
+    secondary_dir = tmp_path / "secondary"
+    unrelated_cwd = tmp_path / "unrelated_cwd"
+    outside_dir = tmp_path / "outside"
+    for d in (primary_dir, secondary_dir, unrelated_cwd, outside_dir):
+        d.mkdir()
+
+    monkeypatch.setenv("WORD_MCP_DIRS", f"{primary_dir},{secondary_dir}")
+    monkeypatch.chdir(unrelated_cwd)
+
+    assert resolve_sandboxed_path("test.docx") == (primary_dir / "test.docx").resolve()
+    assert (
+        resolve_sandboxed_path("nested/report.docx")
+        == (primary_dir / "nested" / "report.docx").resolve()
+    )
+    assert (
+        validate_path("created.docx", PathAccess.DOCX_CREATE)
+        == (primary_dir / "created.docx").resolve()
+    )
+
+    with pytest.raises(SecurityError):
+        resolve_sandboxed_path("../outside/secret.docx")
+
+    # Sandbox-first ordering: escaping relative path raises SecurityError even if missing.
+    with pytest.raises(SecurityError):
+        validate_path("../outside/nonexistent.docx", PathAccess.DOCX_READ)
+
+    outside_secret = outside_dir / "secret.docx"
+    Document().save(outside_secret)
+    escape_link = primary_dir / "escape_link.docx"
+    try:
+        os.symlink(outside_secret, escape_link)
+    except (OSError, NotImplementedError):
+        pass
+    else:
+        with pytest.raises(SecurityError):
+            resolve_sandboxed_path("escape_link.docx")
+
+
+def test_tilde_expansion_in_allowed_dirs_and_path_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from word_mcp.exception.exception_core import SecurityError, ValidationError
+    from word_mcp.utils.security import (
+        get_allowed_directories,
+        resolve_sandboxed_path,
+    )
+    from word_mcp.validation.document_validators import PathAccess, validate_path
+
+    fake_home = tmp_path / "home"
+    docs_dir = fake_home / "Documents"
+    other_dir = fake_home / "Other"
+    unrelated_cwd = tmp_path / "cwd"
+    for d in (docs_dir, other_dir, unrelated_cwd):
+        d.mkdir(parents=True)
+
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.chdir(unrelated_cwd)
+
+    # WORD_MCP_DIRS with tilde expands to fake_home/Documents (not cwd/~/Documents).
+    monkeypatch.setenv("WORD_MCP_DIRS", "~/Documents")
+    monkeypatch.delenv("MCP_ALLOWED_DIRECTORIES", raising=False)
+    assert get_allowed_directories() == [str(docs_dir.resolve())]
+    assert not (unrelated_cwd / "~").exists()
+
+    # Legacy MCP_ALLOWED_DIRECTORIES also expands tilde.
+    monkeypatch.delenv("WORD_MCP_DIRS", raising=False)
+    monkeypatch.setenv("MCP_ALLOWED_DIRECTORIES", "~/Documents")
+    assert get_allowed_directories() == [str(docs_dir.resolve())]
+
+    monkeypatch.setenv("WORD_MCP_DIRS", "~/Documents")
+    assert (
+        resolve_sandboxed_path("~/Documents/test.docx")
+        == (docs_dir / "test.docx").resolve()
+    )
+    assert (
+        validate_path("~/Documents/new.docx", PathAccess.DOCX_CREATE)
+        == (docs_dir / "new.docx").resolve()
+    )
+
+    with pytest.raises(SecurityError):
+        resolve_sandboxed_path("~/Other/secret.docx")
+
+    with pytest.raises(SecurityError):
+        validate_path("~/Other/missing.docx", PathAccess.DOCX_READ)
+
+    with pytest.raises(ValidationError):
+        resolve_sandboxed_path("~/Documents/CON.docx")
+
+
+@pytest.mark.asyncio
+async def test_tools_and_list_available_documents_support_relative_and_tilde_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    docs_dir = fake_home / "Documents"
+    sub_dir = docs_dir / "sub"
+    outside_dir = fake_home / "Outside"
+    unrelated_cwd = tmp_path / "bundle_dir"
+    for d in (sub_dir, outside_dir, unrelated_cwd):
+        d.mkdir(parents=True)
+
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("WORD_MCP_DIRS", "~/Documents")
+    monkeypatch.chdir(unrelated_cwd)
+
+    created = await document_tools.create_document("test.docx", title="Relative Test")
+    assert created["status"] == "success"
+    assert (docs_dir / "test.docx").is_file()
+    assert not (unrelated_cwd / "test.docx").exists()
+
+    read_back = await document_tools.get_document_text("test.docx")
+    assert read_back["status"] == "success"
+
+    tilde_created = await document_tools.create_document("~/Documents/sub/tilde.docx")
+    assert tilde_created["status"] == "success"
+    assert (sub_dir / "tilde.docx").is_file()
+
+    listed_root = await document_tools.list_available_documents(directory=".")
+    assert listed_root["status"] == "success"
+    assert [d["name"] for d in listed_root["documents"]] == ["test.docx"]
+
+    listed_sub = await document_tools.list_available_documents(directory="sub")
+    assert listed_sub["status"] == "success"
+    assert [d["name"] for d in listed_sub["documents"]] == ["tilde.docx"]
+
+    listed_tilde = await document_tools.list_available_documents(
+        directory="~/Documents/sub"
+    )
+    assert listed_tilde["status"] == "success"
+    assert [d["name"] for d in listed_tilde["documents"]] == ["tilde.docx"]
+
+    listed_escape = await document_tools.list_available_documents(
+        directory="../Outside"
+    )
+    _assert_canonical_error(
+        listed_escape, error_type="security_violation", recoverable=False
+    )
+
+    instructions = create_server().instructions or ""
+    assert "WORD_MCP_DIRS" in instructions
+    assert "first directory" in instructions
+    assert "`~`" in instructions

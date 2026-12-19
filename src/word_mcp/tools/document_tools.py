@@ -107,7 +107,9 @@ async def list_available_documents(
         page_size = 100
 
     search_directories = (
-        [directory] if directory is not None else _get_allowed_directories()
+        [str(resolve_sandboxed_path(directory, param_name="directory"))]
+        if directory is not None
+        else _get_allowed_directories()
     )
     if not search_directories:
         raise ConfigurationError(

@@ -82,7 +82,8 @@ def _reject_unsafe_raw_path(raw: str, allowed_dirs: list[str], param_name: str) 
 def get_allowed_directories() -> list[str]:
     """Get the list of allowed directories from environment variables.
 
-    Reads ``WORD_MCP_DIRS`` (falling back to legacy ``MCP_ALLOWED_DIRECTORIES``).
+    Reads ``WORD_MCP_DIRS`` (falling back to legacy ``MCP_ALLOWED_DIRECTORIES``),
+    expanding leading ``~`` segments before resolving to absolute paths.
 
     Returns:
         List of absolute paths to directories where documents can be created/accessed.
@@ -94,7 +95,7 @@ def get_allowed_directories() -> list[str]:
         or "./documents"
     )
     allowed_dirs = [d.strip() for d in allowed_dirs_str.split(",") if d.strip()]
-    return [str(Path(d).resolve()) for d in allowed_dirs]
+    return [str(Path(d).expanduser().resolve()) for d in allowed_dirs]
 
 
 def resolve_sandboxed_path(
@@ -103,6 +104,10 @@ def resolve_sandboxed_path(
     param_name: str = "filename",
 ) -> Path:
     """Validate path syntax and enforce WORD_MCP_DIRS containment.
+
+    Expands leading ``~`` segments to the user's home directory and anchors
+    relative paths to the first directory in ``WORD_MCP_DIRS`` before resolving
+    and checking containment against all allowed directories.
 
     Raises:
         ValidationError: If the path is empty, whitespace-only, contains NUL, or is invalid.
@@ -133,8 +138,11 @@ def resolve_sandboxed_path(
     _reject_unsafe_raw_path(raw, allowed_dirs, param_name)
 
     try:
-        resolved = Path(raw).resolve()
-    except (OSError, ValueError) as exc:
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            candidate = Path(allowed_dirs[0]) / candidate
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
         raise ValidationError(
             f"Invalid path for '{param_name}': {exc}",
             suggestion=f"Provide a valid path for '{param_name}'.",
