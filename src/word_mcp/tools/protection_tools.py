@@ -7,6 +7,7 @@ password protection, restricted editing, and digital signatures.
 from __future__ import annotations
 
 import datetime
+from pathlib import Path
 from typing import Any
 
 from word_mcp.core import (
@@ -18,7 +19,7 @@ from word_mcp.core import (
     hash_password,
 )
 from word_mcp.core.document_context import document_context
-from word_mcp.core.protection import _resolve_metadata_path
+from word_mcp.core.protection import _resolve_metadata_path, _restore_docx_bytes
 from word_mcp.exception import ValidationError
 from word_mcp.models.response_models import ProtectionResult
 from word_mcp.validation.document_validators import (
@@ -101,6 +102,7 @@ async def add_digital_signature(
 ) -> dict[str, Any]:
     """Add a digital signature to a Word document."""
     _resolve_metadata_path(filename)
+    original_bytes = Path(filename).read_bytes()
     with document_context(filename, mode="write") as doc:
         signature_info = core_create_signature_info(doc, signer_name, reason)
 
@@ -114,12 +116,16 @@ async def add_digital_signature(
         )
         sig_para.add_run(f"\nSignature ID: {signature_info['content_hash'][:8]}")
 
-    core_add_protection_info(
-        filename,
-        protection_type="signature",
-        password_hash="",
-        signature_info=signature_info,
-    )
+    try:
+        core_add_protection_info(
+            filename,
+            protection_type="signature",
+            password_hash="",
+            signature_info=signature_info,
+        )
+    except BaseException:
+        _restore_docx_bytes(filename, original_bytes)
+        raise
 
     return ProtectionResult(
         status="success",

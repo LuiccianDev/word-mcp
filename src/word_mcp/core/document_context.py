@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
@@ -46,9 +47,11 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
         prefix=f".{target_path.stem}.",
         suffix=target_path.suffix or ".tmp",
     )
-    os.close(fd)
     tmp_path = Path(tmp_name)
+    fd_closed = False
     try:
+        os.close(fd)
+        fd_closed = True
         yield tmp_path
         if target_path.exists():
             with contextlib.suppress(OSError):
@@ -61,6 +64,11 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
                 suggestion="Close the document in Microsoft Word and verify write permissions.",
             ) from exc
     except BaseException:
+        if not fd_closed:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
         with contextlib.suppress(OSError):
             tmp_path.unlink(missing_ok=True)
         raise

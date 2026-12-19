@@ -794,3 +794,111 @@ def test_token_efficiency_bounds_for_search_read_and_tables(
     total_returned_rows = sum(len(t["rows"]) for t in tables_res["tables"])
     assert total_returned_rows == MAX_BULK_TABLE_ROWS_TOTAL
     assert tables_res["tables"][-1]["truncated"] is True
+
+
+def test_atomic_write_target_cleans_up_on_base_exception_and_readonly_replace_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    from word_mcp.core import document_context as dc_mod
+    from word_mcp.exception import FileOperationError
+
+    doc_path = tmp_path / "target.docx"
+    doc = Document()
+    doc.add_paragraph("Original")
+    doc.save(doc_path)
+
+    # 1. BaseException inside context body removes temp file and propagates.
+    with pytest.raises(KeyboardInterrupt):
+        with atomic_write_target(doc_path) as tmp_target:
+            tmp_target.write_bytes(b"interrupted")
+            raise KeyboardInterrupt("cancel")
+
+    assert [p.name for p in tmp_path.iterdir()] == ["target.docx"]
+
+    # 2. BaseException during initial os.close(fd) still closes fd and unlinks temp file.
+    real_close = os.close
+    close_calls: list[int] = []
+
+    def flaky_close(fd: int) -> None:
+        close_calls.append(fd)
+        if len(close_calls) == 1:
+            raise KeyboardInterrupt("interrupt during close")
+        real_close(fd)
+
+    monkeypatch.setattr(dc_mod.os, "close", flaky_close)
+    with pytest.raises(KeyboardInterrupt, match="interrupt during close"):
+        with atomic_write_target(doc_path):
+            pass
+
+    assert len(close_calls) == 2
+    assert [p.name for p in tmp_path.iterdir()] == ["target.docx"]
+    monkeypatch.setattr(dc_mod.os, "close", real_close)
+
+    # 3. Read-only target + os.replace PermissionError calls os.chmod with owner write before unlink.
+    doc_path.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+    chmod_calls: list[tuple[Path, int]] = []
+    real_chmod = os.chmod
+
+    def tracking_chmod(path: str | os.PathLike[str], mode: int) -> None:
+        chmod_calls.append((Path(path), mode))
+        real_chmod(path, mode)
+
+    def failing_replace(
+        src: str | os.PathLike[str], dst: str | os.PathLike[str]
+    ) -> None:
+        raise PermissionError("target is read-only or locked")
+
+    monkeypatch.setattr(dc_mod.os, "chmod", tracking_chmod)
+    monkeypatch.setattr(dc_mod.os, "replace", failing_replace)
+
+    try:
+        with pytest.raises(FileOperationError, match="Cannot replace target file"):
+            with atomic_write_target(doc_path) as tmp_target:
+                tmp_target.write_bytes(b"new data")
+
+        assert any(
+            path != doc_path and bool(mode & stat.S_IWUSR) for path, mode in chmod_calls
+        )
+        assert [p.name for p in tmp_path.iterdir()] == ["target.docx"]
+    finally:
+        real_chmod(doc_path, stat.S_IRUSR | stat.S_IWUSR)
+
+
+def test_create_document_copy_cleans_up_on_base_exception_and_file_operation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from word_mcp.core import document_context as dc_mod
+    from word_mcp.utils import document_utils
+
+    src_path = tmp_path / "source.docx"
+    dst_path = tmp_path / "dest.docx"
+    Document().save(src_path)
+
+    # BaseException propagates and leaves no orphaned temp files.
+    def interrupt_copy(src: str, dst: str) -> str:
+        raise KeyboardInterrupt("cancelled copy")
+
+    monkeypatch.setattr(document_utils.shutil, "copy2", interrupt_copy)
+    with pytest.raises(KeyboardInterrupt, match="cancelled copy"):
+        document_utils.create_document_copy(str(src_path), str(dst_path))
+
+    assert [p.name for p in tmp_path.iterdir()] == ["source.docx"]
+    monkeypatch.undo()
+
+    # PermissionError during os.replace is mapped to FileOperationError and returned as tuple.
+    def locked_replace(
+        src: str | os.PathLike[str], dst: str | os.PathLike[str]
+    ) -> None:
+        raise PermissionError("locked destination")
+
+    monkeypatch.setattr(dc_mod.os, "replace", locked_replace)
+    ok, msg, copied = document_utils.create_document_copy(str(src_path), str(dst_path))
+    assert ok is False
+    assert "Failed to copy document:" in msg
+    assert copied is None
+    assert [p.name for p in tmp_path.iterdir()] == ["source.docx"]
