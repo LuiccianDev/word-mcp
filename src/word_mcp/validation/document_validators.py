@@ -422,7 +422,7 @@ def tool_boundary(
                         param_name=param_name,
                         default_ext=rule.default_ext,
                     )
-                    if param_name in bound.arguments:
+                    if param_name in sig.parameters:
                         bound.arguments[param_name] = str(resolved)
                     for alias in rule.aliases:
                         if alias in bound.arguments:

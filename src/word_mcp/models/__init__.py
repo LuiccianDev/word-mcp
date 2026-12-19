@@ -1,5 +1,10 @@
-"""Models package for structured output in MCP Word Server."""
+"""Models package for structured input and output in MCP Word Server."""
 
+from .input_models import (
+    BatchEditOperation,
+    DocumentElement,
+    PageMargins,
+)
 from .response_models import (
     BuildDocumentResult,
     DocumentInfo,
@@ -26,6 +31,9 @@ from .response_models import (
 
 
 __all__ = [
+    "BatchEditOperation",
+    "DocumentElement",
+    "PageMargins",
     "DocumentInfo",
     "DocumentText",
     "DocumentOutline",

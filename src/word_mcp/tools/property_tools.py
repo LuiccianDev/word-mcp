@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from word_mcp.core import (
     core_get_core_properties,
@@ -10,6 +12,11 @@ from word_mcp.core import (
 )
 from word_mcp.core.document_context import document_context
 from word_mcp.exception import ValidationError
+from word_mcp.models.input_models import (
+    FilenameArg,
+    OptionalAuthorArg,
+    OptionalTitleArg,
+)
 from word_mcp.tools.format_tools import set_page_layout
 from word_mcp.validation.document_validators import (
     validate_docx_read,
@@ -18,7 +25,7 @@ from word_mcp.validation.document_validators import (
 
 
 @validate_docx_read("filename")
-async def get_core_properties(filename: str) -> dict[str, Any]:
+async def get_core_properties(filename: FilenameArg) -> dict[str, Any]:
     """Get the core metadata properties of the document (author, title, etc.)."""
     with document_context(filename, mode="read") as doc:
         props = core_get_core_properties(doc)
@@ -32,13 +39,22 @@ async def get_core_properties(filename: str) -> dict[str, Any]:
 
 @validate_docx_write("filename")
 async def set_core_properties(
-    filename: str,
-    author: str | None = None,
-    title: str | None = None,
-    subject: str | None = None,
-    keywords: str | None = None,
-    comments: str | None = None,
-    category: str | None = None,
+    filename: FilenameArg,
+    author: OptionalAuthorArg = None,
+    title: OptionalTitleArg = None,
+    subject: Annotated[
+        str | None, Field(description="Optional document subject metadata.")
+    ] = None,
+    keywords: Annotated[
+        str | None,
+        Field(description="Optional comma-separated document keywords metadata."),
+    ] = None,
+    comments: Annotated[
+        str | None, Field(description="Optional document comments metadata.")
+    ] = None,
+    category: Annotated[
+        str | None, Field(description="Optional document category metadata.")
+    ] = None,
 ) -> dict[str, Any]:
     """Set the core metadata properties of the document."""
     kwargs: dict[str, str] = {}

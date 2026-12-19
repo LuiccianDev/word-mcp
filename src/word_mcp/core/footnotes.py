@@ -10,6 +10,21 @@ from docx.shared import Pt
 
 
 MAX_FOOTNOTE_START_NUMBER = 10_000
+VALID_NUMBERING_FORMATS: tuple[str, ...] = (
+    "1, 2, 3",
+    "i, ii, iii",
+    "a, b, c",
+    "*, †, ‡",
+)
+
+
+def validate_numbering_format(numbering_format: str) -> None:
+    """Validate that numbering_format is one of the supported footnote formats."""
+    if numbering_format not in VALID_NUMBERING_FORMATS:
+        valid = ", ".join(repr(fmt) for fmt in VALID_NUMBERING_FORMATS)
+        raise ValueError(
+            f"Unsupported numbering_format '{numbering_format}'. Valid formats: {valid}."
+        )
 
 
 def core_add_footnote(doc: Document, paragraph_index: int, text: str) -> dict[str, Any]:
@@ -188,13 +203,16 @@ def get_format_symbols(numbering_format: str, count: int) -> list[str]:
     alphabet = list(string.ascii_lowercase)
     symbols = ["*", "†", "‡", "§", "¶", "||", "**", "††", "‡‡", "§§"]
 
-    if numbering_format == "i, ii, iii":
+    if numbering_format == "1, 2, 3":
+        return [str(i) for i in range(1, count + 1)]
+    elif numbering_format == "i, ii, iii":
         return _fill_or_extend_format_symbols(roman_numerals, count)
     elif numbering_format == "a, b, c":
         return _fill_or_extend_format_symbols(alphabet, count)
     elif numbering_format == "*, †, ‡":
         return _fill_or_extend_format_symbols(symbols, count)
-    else:  # Default to numeric strings
+    else:
+        validate_numbering_format(numbering_format)
         return [str(i) for i in range(1, count + 1)]
 
 

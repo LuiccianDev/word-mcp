@@ -10,7 +10,7 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, get_args, get_origin
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +26,16 @@ _REGISTRATION_METHODS = {
     "register_write",
     "register_destructive",
 }
+
+
+def _strip_annotated(annotation: Any) -> Any:
+    """Strip outer typing.Annotated wrappers for concise documentation signatures."""
+    while get_origin(annotation) is Annotated:
+        args = get_args(annotation)
+        if not args:
+            break
+        annotation = args[0]
+    return annotation
 
 
 def registered_tools() -> dict[str, Callable[..., Any]]:
@@ -55,7 +65,15 @@ def registered_tools() -> dict[str, Callable[..., Any]]:
 
 def canonical_signature(fn: Callable[..., Any]) -> str:
     """Render a stable single-line signature for documentation."""
-    return f"{fn.__name__}{inspect.signature(fn, eval_str=True)}"
+    sig = inspect.signature(fn, eval_str=True)
+    cleaned_params = [
+        param.replace(annotation=_strip_annotated(param.annotation))
+        if param.annotation is not inspect.Parameter.empty
+        else param
+        for param in sig.parameters.values()
+    ]
+    cleaned_sig = sig.replace(parameters=cleaned_params)
+    return f"{fn.__name__}{cleaned_sig}"
 
 
 def render_signature_block(fn: Callable[..., Any]) -> str:
