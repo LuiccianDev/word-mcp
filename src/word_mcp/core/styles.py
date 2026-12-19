@@ -220,46 +220,45 @@ def create_style(
     Returns:
         The created or existing style.
     """
-    try:
-        # Try to get existing style
-        return doc.styles.get_by_id(style_name, style_type)
-    except KeyError:
-        # Create new style
-        style = doc.styles.add_style(style_name, style_type)
+    if style_name in doc.styles:
+        return doc.styles[style_name]
 
-        # Set base style if specified
-        if base_style and base_style in doc.styles:
-            style.base_style = doc.styles[base_style]
+    # Create new style
+    style = doc.styles.add_style(style_name, style_type)
 
-        # Apply font properties if provided
-        if font_props:
-            font = style.font
-            # Pass settings to FontProperties
-            font_props_obj = FontProperties(**font_props, settings=settings)
+    # Set base style if specified
+    if base_style and base_style in doc.styles:
+        style.base_style = doc.styles[base_style]
 
-            if font_props_obj.name:
-                font.name = font_props_obj.name
-            if font_props_obj.size is not None:
-                font.size = font_props_obj.size
-            if font_props_obj.bold is not None:
-                font.bold = font_props_obj.bold
-            if font_props_obj.italic is not None:
-                font.italic = font_props_obj.italic
-            if font_props_obj.color is not None:
-                font.color.rgb = font_props_obj.color
+    # Apply font properties if provided
+    if font_props:
+        font = style.font
+        # Pass settings to FontProperties
+        font_props_obj = FontProperties(**font_props, settings=settings)
 
-        # Apply paragraph properties if provided and style supports it
-        if paragraph_props and hasattr(style, "paragraph_format"):
-            para_props = ParagraphProperties(**paragraph_props)
-            para_format = style.paragraph_format
+        if font_props_obj.name:
+            font.name = font_props_obj.name
+        if font_props_obj.size is not None:
+            font.size = font_props_obj.size
+        if font_props_obj.bold is not None:
+            font.bold = font_props_obj.bold
+        if font_props_obj.italic is not None:
+            font.italic = font_props_obj.italic
+        if font_props_obj.color is not None:
+            font.color.rgb = font_props_obj.color
 
-            if para_props.alignment is not None:
-                para_format.alignment = para_props.alignment
-            if para_props.spacing is not None:
-                para_format.line_spacing = para_props.spacing
-            if para_props.space_before is not None:
-                para_format.space_before = para_props.space_before
-            if para_props.space_after is not None:
-                para_format.space_after = para_props.space_after
+    # Apply paragraph properties if provided and style supports it
+    if paragraph_props and hasattr(style, "paragraph_format"):
+        para_props = ParagraphProperties(**paragraph_props)
+        para_format = style.paragraph_format
 
-        return style
+        if para_props.alignment is not None:
+            para_format.alignment = para_props.alignment
+        if para_props.spacing is not None:
+            para_format.line_spacing = para_props.spacing
+        if para_props.space_before is not None:
+            para_format.space_before = para_props.space_before
+        if para_props.space_after is not None:
+            para_format.space_after = para_props.space_after
+
+    return style
