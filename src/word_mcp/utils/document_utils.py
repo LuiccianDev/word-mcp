@@ -6,15 +6,15 @@ generating atomic document copies, and normalizing .docx extensions.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from docx import Document
 from docx.document import Document as DocumentType
+
+from word_mcp.exception import FileOperationError
 
 
 def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
@@ -111,20 +111,13 @@ def create_document_copy(
     if not target.parent.exists():
         return False, f"Parent directory '{target.parent}' does not exist.", None
 
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(target.parent),
-        prefix=f".{target.stem}.",
-        suffix=target.suffix or ".tmp",
-    )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
+    from word_mcp.core.document_context import atomic_write_target
+
     try:
-        shutil.copy2(source_path, str(tmp_path))
-        os.replace(tmp_path, target)
+        with atomic_write_target(target) as tmp_path:
+            shutil.copy2(source_path, str(tmp_path))
         return True, f"Document successfully copied to '{dest_path}'.", dest_path
-    except (OSError, shutil.Error) as exc:
-        with contextlib.suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
+    except (OSError, shutil.Error, FileOperationError) as exc:
         return False, f"Failed to copy document: {exc}", None
 
 
