@@ -91,6 +91,7 @@ class PathRule:
     default_ext: str | None = None
     fallback_from: str | None = None
     fallback_suffix: str | None = None
+    fallback_stem_suffix: str | None = None
 
 
 def _fast_check_ooxml_zip(path: Path) -> None:
@@ -348,8 +349,15 @@ def _resolve_rule_value(
     if primary_val is None and rule.fallback_from:
         fallback_val = arguments.get(rule.fallback_from)
         if isinstance(fallback_val, str) and fallback_val.strip():
+            fallback_path = Path(fallback_val)
+            stem_suffix = rule.fallback_stem_suffix or ""
+            suffix = (
+                rule.fallback_suffix
+                if rule.fallback_suffix is not None
+                else fallback_path.suffix
+            )
             primary_val = str(
-                Path(fallback_val).with_suffix(rule.fallback_suffix or "")
+                fallback_path.with_name(f"{fallback_path.stem}{stem_suffix}{suffix}")
             )
 
     return primary_val

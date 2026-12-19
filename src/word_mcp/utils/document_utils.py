@@ -6,11 +6,7 @@ generating atomic document copies, and normalizing .docx extensions.
 
 from __future__ import annotations
 
-import contextlib
-import os
 import shutil
-import tempfile
-from pathlib import Path
 from typing import Any
 
 from docx import Document
@@ -100,32 +96,36 @@ def create_document_copy(
     source_path: str, dest_path: str | None = None
 ) -> tuple[bool, str, str | None]:
     """Create a copy of a document atomically via sibling temp replacement."""
-    if not os.path.exists(source_path):
-        return False, f"Source document '{source_path}' does not exist.", None
+    from word_mcp.core.document_context import atomic_write_target
+    from word_mcp.exception import SecurityError, ValidationError
+    from word_mcp.validation.document_validators import PathAccess, validate_path
 
-    if not dest_path:
-        base, ext = os.path.splitext(source_path)
-        dest_path = f"{base}_copy{ext}"
-
-    target = Path(dest_path)
-    if not target.parent.exists():
-        return False, f"Parent directory '{target.parent}' does not exist.", None
-
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(target.parent),
-        prefix=f".{target.stem}.",
-        suffix=target.suffix or ".tmp",
-    )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
     try:
-        shutil.copy2(source_path, str(tmp_path))
-        os.replace(tmp_path, target)
-        return True, f"Document successfully copied to '{dest_path}'.", dest_path
-    except (OSError, shutil.Error) as exc:
-        with contextlib.suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
-        return False, f"Failed to copy document: {exc}", None
+        resolved_source = validate_path(
+            source_path,
+            PathAccess.SANDBOX_FILE_READ,
+            param_name="source_path",
+        )
+        if dest_path is None:
+            raw_dest = str(
+                resolved_source.with_name(
+                    f"{resolved_source.stem}_copy{resolved_source.suffix}"
+                )
+            )
+        else:
+            raw_dest = dest_path
+
+        resolved_dest = validate_path(
+            raw_dest,
+            PathAccess.SANDBOX_FILE_WRITE,
+            param_name="dest_path",
+        )
+        with atomic_write_target(resolved_dest) as tmp_path:
+            shutil.copy2(str(resolved_source), str(tmp_path))
+        dest_str = str(resolved_dest)
+        return True, f"Document successfully copied to '{dest_str}'.", dest_str
+    except (ValidationError, SecurityError, OSError, shutil.Error) as exc:
+        return False, str(exc), None
 
 
 def ensure_docx_extension(filename: str) -> str:

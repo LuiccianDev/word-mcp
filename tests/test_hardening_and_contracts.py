@@ -794,3 +794,150 @@ def test_token_efficiency_bounds_for_search_read_and_tables(
     total_returned_rows = sum(len(t["rows"]) for t in tables_res["tables"])
     assert total_returned_rows == MAX_BULK_TABLE_ROWS_TOTAL
     assert tables_res["tables"][-1]["truncated"] is True
+
+
+@pytest.mark.asyncio
+async def test_copy_document_default_destination_rejects_outside_symlink_and_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from word_mcp.core.document import core_copy_document
+    from word_mcp.exception import SecurityError, ValidationError
+
+    allowed_dir = tmp_path / "allowed"
+    outside_dir = tmp_path / "outside"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed_dir))
+
+    # Directory collision on derived default destination
+    dir_src = allowed_dir / "folder_case.docx"
+    Document().save(dir_src)
+    derived_dir = allowed_dir / "folder_case_copy.docx"
+    derived_dir.mkdir()
+
+    dir_res = await document_tools.copy_document(str(dir_src))
+    _assert_canonical_error(dir_res, error_type="validation", recoverable=False)
+    assert sorted(p.name for p in allowed_dir.iterdir()) == [
+        "folder_case.docx",
+        "folder_case_copy.docx",
+    ]
+
+    with pytest.raises(ValidationError):
+        core_copy_document(str(dir_src))
+    assert sorted(p.name for p in allowed_dir.iterdir()) == [
+        "folder_case.docx",
+        "folder_case_copy.docx",
+    ]
+
+    # Outside-sandbox symlink on derived default destination
+    link_src = allowed_dir / "report.docx"
+    doc = Document()
+    doc.add_paragraph("Source body")
+    doc.save(link_src)
+
+    outside_target = outside_dir / "secret.docx"
+    outside_target.write_bytes(b"outside-sentinel")
+    derived_link = allowed_dir / "report_copy.docx"
+    try:
+        os.symlink(outside_target, derived_link)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    symlink_res = await document_tools.copy_document(str(link_src))
+    _assert_canonical_error(
+        symlink_res, error_type="security_violation", recoverable=False
+    )
+    assert outside_target.read_bytes() == b"outside-sentinel"
+    assert derived_link.is_symlink()
+    assert sorted(p.name for p in allowed_dir.iterdir()) == [
+        "folder_case.docx",
+        "folder_case_copy.docx",
+        "report.docx",
+        "report_copy.docx",
+    ]
+
+    with pytest.raises(SecurityError):
+        core_copy_document(str(link_src))
+    assert outside_target.read_bytes() == b"outside-sentinel"
+    assert sorted(p.name for p in allowed_dir.iterdir()) == [
+        "folder_case.docx",
+        "folder_case_copy.docx",
+        "report.docx",
+        "report_copy.docx",
+    ]
+
+
+def test_create_document_copy_enforces_sandbox_and_supports_non_docx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from word_mcp.utils import create_document_copy
+
+    allowed_dir = tmp_path / "allowed"
+    outside_dir = tmp_path / "outside"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed_dir))
+
+    # Valid non-.docx file inside WORD_MCP_DIRS
+    txt_src = allowed_dir / "notes.txt"
+    txt_src.write_text("hello sandbox", encoding="utf-8")
+    ok, msg, copied_path = create_document_copy(str(txt_src))
+    assert ok is True
+    assert copied_path is not None
+    expected_txt_copy = allowed_dir / "notes_copy.txt"
+    assert Path(copied_path).resolve() == expected_txt_copy.resolve()
+    assert expected_txt_copy.read_text(encoding="utf-8") == "hello sandbox"
+    assert str(expected_txt_copy.resolve()) in msg
+
+    # Empty destination string rejected without fallback
+    ok_empty, msg_empty, path_empty = create_document_copy(str(txt_src), "")
+    assert ok_empty is False
+    assert path_empty is None
+    assert msg_empty
+
+    # Outside-sandbox source rejected
+    outside_src = outside_dir / "secret.txt"
+    outside_src.write_text("secret", encoding="utf-8")
+    ok_out_src, _, path_out_src = create_document_copy(str(outside_src))
+    assert ok_out_src is False
+    assert path_out_src is None
+
+    # Outside-sandbox explicit destination rejected
+    ok_out_dst, _, path_out_dst = create_document_copy(
+        str(txt_src), str(outside_dir / "escape.txt")
+    )
+    assert ok_out_dst is False
+    assert path_out_dst is None
+    assert not (outside_dir / "escape.txt").exists()
+
+    # Derived destination is a directory -> rejected without temp files
+    dir_src = allowed_dir / "doc.docx"
+    Document().save(dir_src)
+    (allowed_dir / "doc_copy.docx").mkdir()
+    before_entries = sorted(p.name for p in allowed_dir.iterdir())
+    ok_dir, _, path_dir = create_document_copy(str(dir_src))
+    assert ok_dir is False
+    assert path_dir is None
+    assert sorted(p.name for p in allowed_dir.iterdir()) == before_entries
+
+    # Derived destination is an outside-sandbox symlink -> rejected without temp files
+    link_src = allowed_dir / "linked.docx"
+    Document().save(link_src)
+    outside_target = outside_dir / "target.docx"
+    outside_target.write_bytes(b"untouched")
+    derived_link = allowed_dir / "linked_copy.docx"
+    try:
+        os.symlink(outside_target, derived_link)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation requires elevated privileges on this host")
+
+    before_link_entries = sorted(p.name for p in allowed_dir.iterdir())
+    ok_link, _, path_link = create_document_copy(str(link_src))
+    assert ok_link is False
+    assert path_link is None
+    assert outside_target.read_bytes() == b"untouched"
+    assert sorted(p.name for p in allowed_dir.iterdir()) == before_link_entries

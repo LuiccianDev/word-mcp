@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- Validated derived default `{base}_copy{ext}` destinations at the `copy_document` boundary (`PathRule.fallback_stem_suffix`), in `core_copy_document`, and in `create_document_copy` before staging temporary files.
 - Rejected Win32 device prefixes, unauthorized UNC network paths, and Windows reserved DOS device names in `resolve_sandboxed_path` before filesystem resolution.
 - Added OOXML ZIP container entry count, uncompressed size, and compression ratio bounds in `_fast_check_ooxml_zip` to prevent ZIP bomb memory exhaustion.
 - Enforced `WORD_MCP_DIRS` sandbox containment, symlink rejection, and 64 KiB size limits on `.protection` sidecar reads/deletes, and bounded PBKDF2 iterations (`100_000..2_000_000`).
