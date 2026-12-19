@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- Separated call-depth recursion tracking from visual list indentation in `_render_list_items`, added aggregate batch budgets for nested list/reference items, table cells, and embedded image bytes in `core/batch.py`, streamed encryption/decryption directly to atomic temp files with header-only password verification (`load_key(..., verify_password=True)`) in `core/protection.py`, and enforced raw file size caps on `FILE_READ_SHALLOW`, `FILE_WRITE_SHALLOW`, and `SANDBOX_FILE_READ` in `validation/document_validators.py`.
 - Rejected Win32 device prefixes, unauthorized UNC network paths, and Windows reserved DOS device names in `resolve_sandboxed_path` before filesystem resolution.
 - Added OOXML ZIP container entry count, uncompressed size, and compression ratio bounds in `_fast_check_ooxml_zip` to prevent ZIP bomb memory exhaustion.
 - Enforced `WORD_MCP_DIRS` sandbox containment, symlink rejection, and 64 KiB size limits on `.protection` sidecar reads/deletes, and bounded PBKDF2 iterations (`100_000..2_000_000`).

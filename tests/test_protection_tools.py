@@ -107,3 +107,84 @@ class TestRestrictedEditingProtection:
         assert success is True
         assert "successfully" in msg
         assert not metadata_file.exists()
+
+
+class TestStreamingEncryptionAndKeyVerification:
+    """Test streaming encrypt/decrypt I/O and header-only password verification."""
+
+    @pytest.mark.asyncio
+    async def test_streaming_encrypt_and_decrypt_roundtrip(self, tmp_path, monkeypatch):
+        from word_mcp.tools.protection_tools import (
+            protect_document,
+            unprotect_document,
+            verify_document,
+        )
+
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+        doc_file = tmp_path / "streamed.docx"
+        doc = Document()
+        doc.add_paragraph("Confidential streaming payload")
+        doc.save(str(doc_file))
+
+        enc_res = await protect_document(str(doc_file), "StreamSecret!2026")
+        assert enc_res["status"] == "success"
+        assert [p.name for p in tmp_path.iterdir()] == ["streamed.docx"]
+
+        # Verify wrong password fails cleanly without leaving temp files
+        bad_verify = await verify_document(str(doc_file), password="WrongPassword")
+        assert bad_verify["status"] == "success"
+        assert bad_verify["success"] is False
+
+        # Verify right password succeeds
+        ok_verify = await verify_document(str(doc_file), password="StreamSecret!2026")
+        assert ok_verify["status"] == "success"
+        assert ok_verify["success"] is True
+
+        # Wrong password unprotect fails and leaves encrypted file intact
+        bad_unprotect = await unprotect_document(str(doc_file), "WrongPassword")
+        assert bad_unprotect["status"] == "error"
+        assert bad_unprotect["error_type"] == "validation"
+        assert [p.name for p in tmp_path.iterdir()] == ["streamed.docx"]
+
+        # Right password decrypts cleanly
+        dec_res = await unprotect_document(str(doc_file), "StreamSecret!2026")
+        assert dec_res["status"] == "success"
+        assert [p.name for p in tmp_path.iterdir()] == ["streamed.docx"]
+
+        reloaded = Document(str(doc_file))
+        assert [p.text for p in reloaded.paragraphs] == [
+            "Confidential streaming payload"
+        ]
+
+    @pytest.mark.asyncio
+    async def test_verify_password_skips_full_decrypt(self, tmp_path, monkeypatch):
+        from unittest.mock import patch
+
+        from msoffcrypto.format.ooxml import OOXMLFile
+
+        from word_mcp.tools.protection_tools import protect_document
+
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+        doc_file = tmp_path / "verify_header_only.docx"
+        doc = Document()
+        doc.add_paragraph("Header verification check")
+        doc.save(str(doc_file))
+
+        enc_res = await protect_document(str(doc_file), "HeaderKey99")
+        assert enc_res["status"] == "success"
+
+        def _forbid_decrypt(*_args, **_kwargs):
+            raise AssertionError("decrypt() must not be called during verification")
+
+        with patch.object(OOXMLFile, "decrypt", side_effect=_forbid_decrypt):
+            ok, msg = core_verify_document_protection(
+                str(doc_file), password="HeaderKey99"
+            )
+            assert ok is True
+            assert "verified" in msg.lower()
+
+            bad, bad_msg = core_verify_document_protection(
+                str(doc_file), password="WrongKey"
+            )
+            assert bad is False
+            assert bad_msg == "Incorrect password"

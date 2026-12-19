@@ -794,3 +794,61 @@ def test_token_efficiency_bounds_for_search_read_and_tables(
     total_returned_rows = sum(len(t["rows"]) for t in tables_res["tables"])
     assert total_returned_rows == MAX_BULK_TABLE_ROWS_TOTAL
     assert tables_res["tables"][-1]["truncated"] is True
+
+
+@pytest.mark.asyncio
+async def test_shallow_policies_enforce_raw_file_size_caps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from word_mcp.validation.document_validators import (
+        MAX_SANDBOX_FILE_BYTES,
+        MAX_SHALLOW_DOCX_BYTES,
+    )
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    # Sparse oversized .docx exceeding FILE_READ_SHALLOW / FILE_WRITE_SHALLOW cap
+    oversized_docx = tmp_path / "oversized.docx"
+    with open(oversized_docx, "wb") as fh:
+        fh.truncate(MAX_SHALLOW_DOCX_BYTES + 1)
+
+    verify_res = await protection_tools.verify_document(str(oversized_docx), "pw")
+    _assert_canonical_error(
+        verify_res, error_type="document_processing", recoverable=True
+    )
+
+    unprotect_res = await protection_tools.unprotect_document(str(oversized_docx), "pw")
+    _assert_canonical_error(
+        unprotect_res, error_type="document_processing", recoverable=True
+    )
+
+    # Sparse oversized image exceeding SANDBOX_FILE_READ cap
+    oversized_img = tmp_path / "oversized.png"
+    with open(oversized_img, "wb") as fh:
+        fh.truncate(MAX_SANDBOX_FILE_BYTES + 1)
+
+    valid_doc = tmp_path / "valid.docx"
+    Document().save(valid_doc)
+
+    pic_res = await content_tools.add_picture(str(valid_doc), str(oversized_img))
+    _assert_canonical_error(pic_res, error_type="document_processing", recoverable=True)
+
+    batch_pic_res = await batch_tools.build_document(
+        filename=str(tmp_path / "batch_oversized_img.docx"),
+        elements=[{"type": "image", "path": str(oversized_img)}],
+    )
+    _assert_canonical_error(
+        batch_pic_res, error_type="document_processing", recoverable=True
+    )
+
+    # Encrypted .docx within size cap still passes shallow validation
+    enc_doc = tmp_path / "encrypted_ok.docx"
+    d = Document()
+    d.add_paragraph("Encrypted body")
+    d.save(enc_doc)
+    assert (await protection_tools.protect_document(str(enc_doc), "secret"))[
+        "status"
+    ] == "success"
+    verified = await protection_tools.verify_document(str(enc_doc), password="secret")
+    assert verified["status"] == "success"
+    assert verified["success"] is True

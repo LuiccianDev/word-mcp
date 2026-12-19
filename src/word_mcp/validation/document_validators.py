@@ -33,6 +33,8 @@ F = TypeVar("F", bound=Callable[..., Any])
 MAX_ZIP_ENTRIES = 5_000
 MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_SINGLE_ENTRY_BYTES = 50 * 1024 * 1024
+MAX_SHALLOW_DOCX_BYTES = MAX_UNCOMPRESSED_BYTES
+MAX_SANDBOX_FILE_BYTES = MAX_SINGLE_ENTRY_BYTES
 MAX_COMPRESSION_RATIO = 100
 RATIO_CHECK_THRESHOLD_BYTES = 1024 * 1024
 
@@ -56,6 +58,7 @@ class _AccessPolicy:
     require_docx: bool = False
     check_ooxml: bool = False
     require_writeable: bool = False
+    max_file_bytes: int | None = None
 
 
 _ACCESS_POLICIES: dict[PathAccess, _AccessPolicy] = {
@@ -68,11 +71,21 @@ _ACCESS_POLICIES: dict[PathAccess, _AccessPolicy] = {
     PathAccess.DOCX_CREATE: _AccessPolicy(
         kind="create_file", require_docx=True, require_writeable=True
     ),
-    PathAccess.FILE_READ_SHALLOW: _AccessPolicy(kind="read_file", require_docx=True),
-    PathAccess.FILE_WRITE_SHALLOW: _AccessPolicy(
-        kind="read_file", require_docx=True, require_writeable=True
+    PathAccess.FILE_READ_SHALLOW: _AccessPolicy(
+        kind="read_file",
+        require_docx=True,
+        max_file_bytes=MAX_SHALLOW_DOCX_BYTES,
     ),
-    PathAccess.SANDBOX_FILE_READ: _AccessPolicy(kind="read_file"),
+    PathAccess.FILE_WRITE_SHALLOW: _AccessPolicy(
+        kind="read_file",
+        require_docx=True,
+        require_writeable=True,
+        max_file_bytes=MAX_SHALLOW_DOCX_BYTES,
+    ),
+    PathAccess.SANDBOX_FILE_READ: _AccessPolicy(
+        kind="read_file",
+        max_file_bytes=MAX_SANDBOX_FILE_BYTES,
+    ),
     PathAccess.SANDBOX_FILE_WRITE: _AccessPolicy(
         kind="create_file", require_writeable=True
     ),
@@ -273,6 +286,14 @@ def validate_path(
 
     if policy.require_docx:
         _require_docx_suffix(resolved, param_name, is_existing=True)
+
+    if policy.max_file_bytes is not None:
+        file_size = resolved.stat().st_size
+        if file_size > policy.max_file_bytes:
+            raise DocumentProcessingError(
+                f"File '{resolved}' exceeds maximum allowed size ({file_size} > {policy.max_file_bytes} bytes).",
+                suggestion="Provide a smaller file within the allowed size limit.",
+            )
 
     if policy.check_ooxml:
         _fast_check_ooxml_zip(resolved)

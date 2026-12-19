@@ -312,6 +312,104 @@ Texto después del salto de página.
         para_texts = [p.text for p in doc.paragraphs]
         self.assertIn("Plain quote stays a paragraph.", para_texts)
 
+    async def test_nested_list_level_zero_enforces_call_depth_limit(self) -> None:
+        """Nested dicts resetting level=0 must hit call-depth limit instead of RecursionError."""
+        from word_mcp.core.batch import MAX_LIST_DEPTH
+
+        # Build a chain deeper than MAX_LIST_DEPTH where every node resets level=0
+        node: dict[str, object] = {"text": "leaf", "level": 0}
+        for i in range(MAX_LIST_DEPTH + 2):
+            node = {"text": f"node-{i}", "level": 0, "children": [node]}
+
+        bad = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "bullet_list", "items": [node]}],
+        )
+        self.assertEqual(bad["status"], "error")
+        self.assertEqual(bad["error_type"], "validation")
+        self.assertIn("nesting depth", bad["message"].lower())
+
+        # Valid nesting within MAX_LIST_DEPTH still succeeds with indentation
+        valid_node: dict[str, object] = {
+            "text": "parent",
+            "level": 0,
+            "children": [{"text": "child", "level": 2}],
+        }
+        ok = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "bullet_list", "items": [valid_node]}],
+        )
+        self.assertEqual(ok["status"], "success")
+        doc = Document(self.doc_path)
+        self.assertEqual([p.text for p in doc.paragraphs], ["parent", "child"])
+
+    async def test_aggregate_batch_budgets_enforced(self) -> None:
+        """Aggregate limits cap nested items + references, total table cells, and image bytes."""
+        import base64
+        from unittest.mock import patch
+
+        # 1. Aggregate rendered items across nested lists and references
+        with patch("word_mcp.core.batch.MAX_BATCH_ITEMS", 5):
+            over_items = await batch_tools.build_document(
+                filename=self.doc_path,
+                elements=[
+                    {
+                        "type": "bullet_list",
+                        "items": [
+                            {"text": "a", "children": ["b", "c"]},
+                        ],
+                    },
+                    {
+                        "type": "references",
+                        "items": ["Ref 1", "Ref 2", "Ref 3"],
+                    },
+                ],
+            )
+            self.assertEqual(over_items["status"], "error")
+            self.assertEqual(over_items["error_type"], "validation")
+            self.assertIn("items", over_items["message"].lower())
+
+        # 2. Aggregate table cells across multiple tables
+        with patch("word_mcp.core.batch.MAX_BATCH_TABLE_CELLS", 10):
+            over_cells = await batch_tools.build_document(
+                filename=self.doc_path,
+                elements=[
+                    {
+                        "type": "table",
+                        "headers": ["A", "B"],
+                        "rows": [["1", "2"], ["3", "4"]],  # 3x2 = 6 cells
+                    },
+                    {
+                        "type": "table",
+                        "headers": ["C", "D"],
+                        "rows": [["5", "6"], ["7", "8"]],  # +6 = 12 > 10
+                    },
+                ],
+            )
+            self.assertEqual(over_cells["status"], "error")
+            self.assertEqual(over_cells["error_type"], "validation")
+            self.assertIn("table cells", over_cells["message"].lower())
+
+        # 3. Aggregate embedded image bytes
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        img_path = os.path.join(self.temp_dir.name, "budget_pixel.png")
+        with open(img_path, "wb") as fh:
+            fh.write(png_bytes)
+
+        with patch("word_mcp.core.batch.MAX_BATCH_IMAGE_BYTES", len(png_bytes)):
+            over_imgs = await batch_tools.build_document(
+                filename=self.doc_path,
+                elements=[
+                    {"type": "image", "path": img_path},
+                    {"type": "image", "path": img_path},
+                ],
+            )
+            self.assertEqual(over_imgs["status"], "error")
+            self.assertEqual(over_imgs["error_type"], "validation")
+            self.assertIn("image bytes", over_imgs["message"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

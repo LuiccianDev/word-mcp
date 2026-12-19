@@ -33,7 +33,40 @@ from word_mcp.validation.document_validators import PathAccess, validate_path
 
 
 MAX_BATCH_ELEMENTS = 5_000
+MAX_BATCH_ITEMS = 5_000
+MAX_BATCH_TABLE_CELLS = 50_000
+MAX_BATCH_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_LIST_DEPTH = 10
+
+
+@dataclass
+class _BatchBudget:
+    """Tracks aggregate resource usage across a single batch render."""
+
+    items: int = 0
+    table_cells: int = 0
+    image_bytes: int = 0
+
+    def add_items(self, count: int = 1) -> None:
+        self.items += count
+        if self.items > MAX_BATCH_ITEMS:
+            raise ValueError(
+                f"Batch rendered items count ({self.items}) exceeds maximum limit ({MAX_BATCH_ITEMS})."
+            )
+
+    def add_table_cells(self, cells: int) -> None:
+        self.table_cells += cells
+        if self.table_cells > MAX_BATCH_TABLE_CELLS:
+            raise ValueError(
+                f"Batch total table cells ({self.table_cells}) exceeds maximum limit ({MAX_BATCH_TABLE_CELLS})."
+            )
+
+    def add_image_bytes(self, size_bytes: int) -> None:
+        self.image_bytes += size_bytes
+        if self.image_bytes > MAX_BATCH_IMAGE_BYTES:
+            raise ValueError(
+                f"Batch total embedded image bytes ({self.image_bytes}) exceeds maximum limit ({MAX_BATCH_IMAGE_BYTES})."
+            )
 
 
 def validate_batch_elements(elements: list[dict[str, Any]] | None) -> None:
@@ -50,10 +83,11 @@ def render_elements_batch(
     """Validate and render a list of elements into doc, returning (counts, total, summary)."""
     validate_batch_elements(elements)
     counts: dict[str, int] = {}
+    budget = _BatchBudget()
     if elements:
         for elem in elements:
             if isinstance(elem, dict):
-                t = render_element(doc, elem)
+                t = render_element(doc, elem, budget=budget)
                 counts[t] = counts.get(t, 0) + 1
     total = sum(counts.values())
     summary = ", ".join(f"{v} {k}s" for k, v in counts.items())
@@ -297,12 +331,18 @@ def add_inline_formatted_text(paragraph: Any, text: str) -> None:
 
 
 def _render_list_items(
-    doc: DocumentType, items: Any, style_name: str, base_level: int = 0
+    doc: DocumentType,
+    items: Any,
+    style_name: str,
+    base_level: int = 0,
+    *,
+    _depth: int = 0,
+    budget: _BatchBudget | None = None,
 ) -> None:
     """Render flat or nested list items with dynamic indentation."""
-    if base_level > MAX_LIST_DEPTH:
+    if _depth > MAX_LIST_DEPTH:
         raise ValueError(
-            f"List nesting depth ({base_level}) exceeds maximum limit ({MAX_LIST_DEPTH})."
+            f"List nesting depth ({_depth}) exceeds maximum limit ({MAX_LIST_DEPTH})."
         )
     if isinstance(items, str):
         items = [items]
@@ -314,16 +354,34 @@ def _render_list_items(
                 raise ValueError(
                     f"List item level ({level}) must be between 0 and {MAX_LIST_DEPTH}."
                 )
+            if budget is not None:
+                budget.add_items(1)
             p = doc.add_paragraph(style=style_name)
             if level > 0:
                 p.paragraph_format.left_indent = Cm(0.63 * level)
             add_inline_formatted_text(p, text)
             children = item.get("children")
             if children:
-                _render_list_items(doc, children, style_name, base_level=level + 1)
+                _render_list_items(
+                    doc,
+                    children,
+                    style_name,
+                    base_level=min(level + 1, MAX_LIST_DEPTH),
+                    _depth=_depth + 1,
+                    budget=budget,
+                )
         elif isinstance(item, list):
-            _render_list_items(doc, item, style_name, base_level=base_level + 1)
+            _render_list_items(
+                doc,
+                item,
+                style_name,
+                base_level=min(base_level + 1, MAX_LIST_DEPTH),
+                _depth=_depth + 1,
+                budget=budget,
+            )
         else:
+            if budget is not None:
+                budget.add_items(1)
             p = doc.add_paragraph(style=style_name)
             if base_level > 0:
                 p.paragraph_format.left_indent = Cm(0.63 * base_level)
@@ -354,12 +412,17 @@ def _format_apa_reference(entry: str | dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
+def render_element(
+    doc: DocumentType,
+    elem: dict[str, Any],
+    budget: _BatchBudget | None = None,
+) -> str:
     """Render a single content element dictionary into the docx Document.
 
     Returns:
         Type of rendered element.
     """
+    active_budget = budget if budget is not None else _BatchBudget()
     elem_type = elem.get("type", "paragraph").lower()
 
     if elem_type == "heading":
@@ -402,6 +465,7 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
             len(headers) if headers else (len(rows_data[0]) if rows_data else 1)
         )
         validate_table_dimensions(total_rows, total_cols)
+        active_budget.add_table_cells(total_rows * total_cols)
 
         table = doc.add_table(rows=total_rows, cols=total_cols)
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -433,11 +497,15 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         return "table"
 
     elif elem_type in ("bullet_list", "bullet", "list"):
-        _render_list_items(doc, elem.get("items", []), "List Bullet")
+        _render_list_items(
+            doc, elem.get("items", []), "List Bullet", budget=active_budget
+        )
         return "bullet_list"
 
     elif elem_type in ("numbered_list", "number_list"):
-        _render_list_items(doc, elem.get("items", []), "List Number")
+        _render_list_items(
+            doc, elem.get("items", []), "List Number", budget=active_budget
+        )
         return "numbered_list"
 
     elif elem_type == "page_break":
@@ -486,6 +554,8 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
         if width is not None and float(width) <= 0:
             raise ValueError(f"Image width must be positive, got {width}")
 
+        active_budget.add_image_bytes(resolved_img.stat().st_size)
+
         p = doc.add_paragraph()
         align_str = str(elem.get("alignment", "center")).lower()
         if align_str in ALIGNMENT_MAP:
@@ -523,6 +593,7 @@ def render_element(doc: DocumentType, elem: dict[str, Any]) -> str:
             )
         hanging_cm = float(elem.get("hanging_indent_cm", 1.27))
         for entry in elem.get("items", []):
+            active_budget.add_items(1)
             p = doc.add_paragraph()
             p.paragraph_format.left_indent = Cm(hanging_cm)
             p.paragraph_format.first_line_indent = Cm(-hanging_cm)
