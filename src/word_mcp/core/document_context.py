@@ -78,10 +78,7 @@ def document_context(
         raise DocumentProcessingError(f"Document not found: {target}")
 
     try:
-        if os.path.exists(target):
-            doc = Document(target)
-        else:
-            doc = Document()
+        doc = Document(target) if os.path.exists(target) else Document()
 
         yield doc
 

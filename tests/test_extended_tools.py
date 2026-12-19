@@ -10,7 +10,7 @@ from docx import Document
 from word_mcp.tools import document_tools
 
 
-@pytest.fixture  # type: ignore[misc]
+@pytest.fixture
 def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
     """Create a temporary .docx file for testing."""
     file_path = tmp_path / "test_document.docx"
@@ -21,7 +21,7 @@ def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
     yield str(file_path)
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_get_paragraph_text_from_document(temp_docx_file: str) -> None:
     """Test getting text from a specific paragraph."""
     result = await document_tools.get_paragraph_text_from_document(temp_docx_file, 1)
@@ -29,14 +29,14 @@ async def test_get_paragraph_text_from_document(temp_docx_file: str) -> None:
     assert "second paragraph" in result["paragraph"]["text"]
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_find_text_in_document(temp_docx_file: str) -> None:
     """Test finding text in a document."""
     result = await document_tools.find_text_in_document(temp_docx_file, "Test")
     assert result["status"] == "success"
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 @patch("platform.system", return_value="Windows")
 @patch("docx2pdf.convert")
 async def test_convert_to_pdf_windows(

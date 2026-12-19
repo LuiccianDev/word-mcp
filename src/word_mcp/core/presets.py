@@ -245,6 +245,34 @@ def resolve_page_size(page_size: str) -> tuple[Length, Length]:
     return PAGE_SIZES[key]
 
 
+def _apply_heading_style_config(
+    h_style: Any,
+    font_name: str,
+    default_font_size: float,
+    cfg: dict[str, Any] | None,
+) -> None:
+    """Apply typography settings to a single Heading N style."""
+    h_style.font.name = font_name
+    h_style.paragraph_format.keep_with_next = True
+    if not cfg:
+        h_style.font.size = Pt(default_font_size)
+        h_style.font.bold = True
+        return
+
+    h_style.font.size = Pt(float(cfg["size"]))
+    h_style.font.bold = bool(cfg.get("bold", True))
+    h_style.font.italic = bool(cfg.get("italic", False))
+    if "color" in cfg:
+        c = cfg["color"]
+        h_style.font.color.rgb = c if isinstance(c, RGBColor) else RGBColor(*c)
+    if "alignment" in cfg:
+        h_style.paragraph_format.alignment = cfg["alignment"]
+    if "space_before" in cfg:
+        h_style.paragraph_format.space_before = Pt(float(cfg["space_before"]))
+    if "space_after" in cfg:
+        h_style.paragraph_format.space_after = Pt(float(cfg["space_after"]))
+
+
 def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None:
     """Apply profile font, spacing, and heading hierarchy across document styles."""
     font_name = str(profile["font_name"])
@@ -265,30 +293,13 @@ def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None
     ensure_heading_style(doc)
     headings_cfg: dict[int, dict[str, Any]] = profile.get("headings", {})
     for level in range(1, 10):
-        style_name = f"Heading {level}"
         try:
-            h_style = doc.styles[style_name]
+            h_style = doc.styles[f"Heading {level}"]
         except KeyError:
             continue
-        cfg = headings_cfg.get(level)
-        h_style.font.name = font_name
-        h_style.paragraph_format.keep_with_next = True
-        if cfg:
-            h_style.font.size = Pt(float(cfg["size"]))
-            h_style.font.bold = bool(cfg.get("bold", True))
-            h_style.font.italic = bool(cfg.get("italic", False))
-            if "color" in cfg:
-                c = cfg["color"]
-                h_style.font.color.rgb = c if isinstance(c, RGBColor) else RGBColor(*c)
-            if "alignment" in cfg:
-                h_style.paragraph_format.alignment = cfg["alignment"]
-            if "space_before" in cfg:
-                h_style.paragraph_format.space_before = Pt(float(cfg["space_before"]))
-            if "space_after" in cfg:
-                h_style.paragraph_format.space_after = Pt(float(cfg["space_after"]))
-        else:
-            h_style.font.size = Pt(font_size)
-            h_style.font.bold = True
+        _apply_heading_style_config(
+            h_style, font_name, font_size, headings_cfg.get(level)
+        )
 
     for special, scale, bold in (("Title", 1.8, True), ("Subtitle", 1.2, False)):
         try:

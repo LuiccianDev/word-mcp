@@ -6,10 +6,15 @@ allowed directories for security purposes.
 
 from __future__ import annotations
 
+import logging
 import os
+import warnings
 from pathlib import Path
 
 from word_mcp.exception.exception_core import SecurityError, ValidationError
+
+
+logger = logging.getLogger(__name__)
 
 
 _WIN_RESERVED_STEMS: frozenset[str] = frozenset(
@@ -88,11 +93,21 @@ def get_allowed_directories() -> list[str]:
         List of absolute paths to directories where documents can be created/accessed.
         Defaults to ``['./documents']`` if neither variable is set.
     """
-    allowed_dirs_str = (
-        os.environ.get("WORD_MCP_DIRS")
-        or os.environ.get("MCP_ALLOWED_DIRECTORIES")
-        or "./documents"
-    )
+    word_mcp_dirs = os.environ.get("WORD_MCP_DIRS")
+    if word_mcp_dirs:
+        allowed_dirs_str = word_mcp_dirs
+    else:
+        legacy_dirs = os.environ.get("MCP_ALLOWED_DIRECTORIES")
+        if legacy_dirs:
+            msg = (
+                "Environment variable 'MCP_ALLOWED_DIRECTORIES' is deprecated; "
+                "use 'WORD_MCP_DIRS' instead."
+            )
+            warnings.warn(msg, DeprecationWarning, stacklevel=2)
+            logger.warning("%s", msg)
+            allowed_dirs_str = legacy_dirs
+        else:
+            allowed_dirs_str = "./documents"
     allowed_dirs = [d.strip() for d in allowed_dirs_str.split(",") if d.strip()]
     return [str(Path(d).resolve()) for d in allowed_dirs]
 

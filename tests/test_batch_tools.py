@@ -312,6 +312,27 @@ Texto después del salto de página.
         para_texts = [p.text for p in doc.paragraphs]
         self.assertIn("Plain quote stays a paragraph.", para_texts)
 
+    async def test_missing_filename_raises_validation_error_without_assert(
+        self,
+    ) -> None:
+        """Test batch tools enforce explicit ValidationError instead of assert."""
+        from word_mcp.exception.exception_tools import ValidationError
+
+        with self.assertRaises(ValidationError):
+            batch_tools._require_resolved_filename(None)
+
+        build_res = await batch_tools.build_document(elements=[])
+        self.assertEqual(build_res["status"], "error")
+        self.assertEqual(build_res["error_type"], "validation")
+
+        md_res = await batch_tools.create_from_markdown(markdown_content="# Hi")
+        self.assertEqual(md_res["status"], "error")
+        self.assertEqual(md_res["error_type"], "validation")
+
+        add_res = await batch_tools.batch_add_content(elements=[])
+        self.assertEqual(add_res["status"], "error")
+        self.assertEqual(add_res["error_type"], "validation")
+
 
 if __name__ == "__main__":
     unittest.main()

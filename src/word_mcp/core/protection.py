@@ -225,9 +225,11 @@ def core_add_protection_info(
         _encrypt_docx_file(doc_path, raw_password)
         protection_data["true_encryption"] = True
 
-    with atomic_write_target(metadata_path) as meta_tmp:
-        with open(meta_tmp, "w", encoding="utf-8") as f:
-            json.dump(protection_data, f, indent=2)
+    with (
+        atomic_write_target(metadata_path) as meta_tmp,
+        open(meta_tmp, "w", encoding="utf-8") as f,
+    ):
+        json.dump(protection_data, f, indent=2)
 
     return True
 
@@ -281,6 +283,38 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
         raise DocumentProcessingError(f"Failed to decrypt document: {e}") from e
 
 
+def _verify_encrypted_docx_without_metadata(
+    doc_path: str, password: str | None
+) -> tuple[bool, str]:
+    """Inspect a .docx directly with msoffcrypto when no .protection sidecar exists."""
+    import msoffcrypto
+
+    try:
+        with open(doc_path, "rb") as f:
+            office_file = msoffcrypto.OfficeFile(f)
+            if not office_file.is_encrypted():
+                return False, "Document is not protected"
+            if password is None:
+                return True, "Document is protected with password protection"
+            if not password:
+                return False, "Incorrect password"
+            try:
+                office_file.load_key(password=password)
+                office_file.decrypt(outfile=io.BytesIO())
+                return (
+                    True,
+                    "Document is password-encrypted and password verified",
+                )
+            except msoffcrypto.exceptions.InvalidKeyError:
+                return False, "Incorrect password"
+    except msoffcrypto.exceptions.FileFormatError as exc:
+        raise DocumentProcessingError(
+            f"File '{doc_path}' is not a valid Word document (.docx)."
+        ) from exc
+    except OSError as exc:
+        raise FileOperationError(f"Cannot read document '{doc_path}': {exc}") from exc
+
+
 def core_verify_document_protection(
     doc_path: str, password: str | None = None
 ) -> tuple[bool, str]:
@@ -296,36 +330,8 @@ def core_verify_document_protection(
     """
     metadata_path = _resolve_metadata_path(doc_path)
 
-    # Check if protection metadata exists
     if not metadata_path.exists():
-        import msoffcrypto
-
-        try:
-            with open(doc_path, "rb") as f:
-                office_file = msoffcrypto.OfficeFile(f)
-                if office_file.is_encrypted():
-                    if password is not None:
-                        if not password:
-                            return False, "Incorrect password"
-                        try:
-                            office_file.load_key(password=password)
-                            office_file.decrypt(outfile=io.BytesIO())
-                            return (
-                                True,
-                                "Document is password-encrypted and password verified",
-                            )
-                        except msoffcrypto.exceptions.InvalidKeyError:
-                            return False, "Incorrect password"
-                    return True, "Document is protected with password protection"
-        except msoffcrypto.exceptions.FileFormatError as exc:
-            raise DocumentProcessingError(
-                f"File '{doc_path}' is not a valid Word document (.docx)."
-            ) from exc
-        except OSError as exc:
-            raise FileOperationError(
-                f"Cannot read document '{doc_path}': {exc}"
-            ) from exc
-        return False, "Document is not protected"
+        return _verify_encrypted_docx_without_metadata(doc_path, password)
 
     try:
         protection_data = _read_protection_metadata(metadata_path)
@@ -346,7 +352,7 @@ def core_verify_document_protection(
     except SecurityError:
         raise
     except (OSError, json.JSONDecodeError, DocumentProcessingError) as e:
-        return False, f"Error verifying protection: {str(e)}"
+        return False, f"Error verifying protection: {e!s}"
 
 
 def core_is_section_editable(doc_path: str, section_name: str) -> bool:
@@ -467,7 +473,7 @@ def core_verify_signature(doc_path: str) -> tuple[bool, str]:
         DocumentProcessingError,
         FileOperationError,
     ) as e:
-        return False, f"Error verifying signature: {str(e)}"
+        return False, f"Error verifying signature: {e!s}"
 
 
 def remove_protection_info(
@@ -485,11 +491,11 @@ def remove_protection_info(
     try:
         protection_data = _read_protection_metadata(metadata_path)
 
-        if protection_data.get("password_hash"):
-            if not password or not verify_password(
-                password, protection_data.get("password_hash", "")
-            ):
-                return False, "Incorrect password"
+        if protection_data.get("password_hash") and (
+            not password
+            or not verify_password(password, protection_data.get("password_hash", ""))
+        ):
+            return False, "Incorrect password"
 
         if protection_data.get("true_encryption"):
             if not password:

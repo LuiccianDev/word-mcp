@@ -5,6 +5,7 @@ This module provides functionality for working with tables in Word documents,
 including formatting borders, applying styles, and copying tables between documents.
 """
 
+import contextlib
 import re
 from typing import Any
 
@@ -242,7 +243,7 @@ def _apply_shading(table: Table, shading: TableShading) -> None:
         table: The table to apply shading to.
         shading: 2D list of color values (by row and column).
     """
-    HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")  # noqa: N806
+    HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")
 
     for i, row_colors in enumerate(shading):
         if i >= len(table.rows):
@@ -283,11 +284,8 @@ def _apply_table_style(source_table: Table, target_table: Table) -> None:
             target_table.style = source_table.style
     except (ValueError, KeyError):
         # Fall back to default grid style if source style is not available
-        try:
+        with contextlib.suppress(ValueError, KeyError):
             target_table.style = "Table Grid"
-        except (ValueError, KeyError):
-            # If Table Grid is not available, use default style
-            pass
 
 
 def _copy_table_cell_contents(source_cell: _Cell, target_cell: _Cell) -> None:

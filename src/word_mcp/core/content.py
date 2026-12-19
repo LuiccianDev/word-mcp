@@ -4,6 +4,7 @@ This module provides functions to manipulate various types of content
 in Word documents, including headings, paragraphs, and images.
 """
 
+import contextlib
 import os
 from typing import Any
 
@@ -136,10 +137,8 @@ def core_add_table_of_contents(
     """
     level_clamped = min(max(int(max_level), 1), 9)
     paragraph = doc.add_paragraph()
-    try:
+    with contextlib.suppress(KeyError):
         paragraph.style = doc.styles["TOC Heading"]
-    except KeyError:
-        pass
     run = paragraph.add_run(title)
     run.bold = True
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -148,18 +147,18 @@ def core_add_table_of_contents(
     run = paragraph.add_run()
 
     # Create the TOC fields with w:dirty="true" so Word updates on open
-    fldChar = OxmlElement("w:fldChar")  # noqa: N806
+    fldChar = OxmlElement("w:fldChar")
     fldChar.set(qn("w:fldCharType"), "begin")
     fldChar.set(qn("w:dirty"), "true")
 
-    instrText = OxmlElement("w:instrText")  # noqa: N806
+    instrText = OxmlElement("w:instrText")
     instrText.set(qn("xml:space"), "preserve")
     instrText.text = f'TOC \\o "1-{level_clamped}" \\h \\z \\u'
 
-    fldChar2 = OxmlElement("w:fldChar")  # noqa: N806
+    fldChar2 = OxmlElement("w:fldChar")
     fldChar2.set(qn("w:fldCharType"), "separate")
 
-    fldChar3 = OxmlElement("w:fldChar")  # noqa: N806
+    fldChar3 = OxmlElement("w:fldChar")
     fldChar3.set(qn("w:fldCharType"), "end")
 
     run._r.append(fldChar)
@@ -262,13 +261,8 @@ _BATCH_EDIT_REQUIRED_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-def core_batch_edit(
-    doc: DocumentType, operations: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Validate and apply multiple edit operations sequentially in one pass.
-
-    Operations execute in order against live ``doc.paragraphs`` indices.
-    """
+def _validate_batch_edit_operations(operations: list[dict[str, Any]]) -> None:
+    """Validate structure and required keys of batch_edit operation payloads."""
     if not isinstance(operations, list) or not operations:
         raise ValueError("operations must be a non-empty list of edit dictionaries")
 
@@ -297,43 +291,61 @@ def core_batch_edit(
                 f"Operation 'replace_text' at index {idx} requires non-empty old_text"
             )
 
-    details: list[dict[str, Any]] = []
-    for entry in operations:
-        op_name = entry["op"]
-        if op_name == "replace_text":
-            count = core_find_and_replace_text(
-                doc, str(entry["old_text"]), str(entry["new_text"])
-            )
-            details.append({"op": op_name, "replacements": count})
-        elif op_name == "replace_paragraph":
-            p_idx = entry["paragraph_index"]
-            if p_idx < 0 or p_idx >= len(doc.paragraphs):
-                raise IndexError(
-                    f"Paragraph index {p_idx} is out of range (0-{len(doc.paragraphs) - 1})"
-                )
-            doc.paragraphs[p_idx].text = str(entry["text"])
-            details.append({"op": op_name, "paragraph_index": p_idx})
-        elif op_name == "delete_paragraph":
-            p_idx = entry["paragraph_index"]
-            core_delete_paragraph(doc, p_idx)
-            details.append({"op": op_name, "paragraph_index": p_idx})
-        elif op_name == "insert_after_paragraph":
-            p_idx = entry["paragraph_index"]
-            total = len(doc.paragraphs)
-            if p_idx < 0 or p_idx >= total:
-                raise IndexError(
-                    f"Paragraph index {p_idx} is out of range (0-{total - 1})"
-                )
-            target_para = doc.paragraphs[p_idx]
-            new_p = OxmlElement("w:p")
-            target_para._p.addnext(new_p)
-            inserted = Paragraph(new_p, target_para._parent)
-            inserted.text = str(entry["text"])
-            if entry.get("style"):
-                try:
-                    inserted.style = str(entry["style"])
-                except KeyError:
-                    inserted.style = doc.styles["Normal"]
-            details.append({"op": op_name, "paragraph_index": p_idx})
 
+def _insert_after_paragraph(
+    doc: DocumentType, p_idx: int, text: str, style: Any
+) -> None:
+    """Insert a new paragraph immediately after paragraph index ``p_idx``."""
+    total = len(doc.paragraphs)
+    if p_idx < 0 or p_idx >= total:
+        raise IndexError(f"Paragraph index {p_idx} is out of range (0-{total - 1})")
+    target_para = doc.paragraphs[p_idx]
+    new_p = OxmlElement("w:p")
+    target_para._p.addnext(new_p)
+    inserted = Paragraph(new_p, target_para._parent)
+    inserted.text = text
+    if style:
+        try:
+            inserted.style = str(style)
+        except KeyError:
+            inserted.style = doc.styles["Normal"]
+
+
+def _apply_batch_edit_operation(
+    doc: DocumentType, entry: dict[str, Any]
+) -> dict[str, Any]:
+    """Execute a single validated batch_edit operation against ``doc``."""
+    op_name = entry["op"]
+    if op_name == "replace_text":
+        count = core_find_and_replace_text(
+            doc, str(entry["old_text"]), str(entry["new_text"])
+        )
+        return {"op": op_name, "replacements": count}
+
+    p_idx = entry["paragraph_index"]
+    if op_name == "replace_paragraph":
+        if p_idx < 0 or p_idx >= len(doc.paragraphs):
+            raise IndexError(
+                f"Paragraph index {p_idx} is out of range (0-{len(doc.paragraphs) - 1})"
+            )
+        doc.paragraphs[p_idx].text = str(entry["text"])
+        return {"op": op_name, "paragraph_index": p_idx}
+
+    if op_name == "delete_paragraph":
+        core_delete_paragraph(doc, p_idx)
+        return {"op": op_name, "paragraph_index": p_idx}
+
+    _insert_after_paragraph(doc, p_idx, str(entry["text"]), entry.get("style"))
+    return {"op": op_name, "paragraph_index": p_idx}
+
+
+def core_batch_edit(
+    doc: DocumentType, operations: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Validate and apply multiple edit operations sequentially in one pass.
+
+    Operations execute in order against live ``doc.paragraphs`` indices.
+    """
+    _validate_batch_edit_operations(operations)
+    details = [_apply_batch_edit_operation(doc, entry) for entry in operations]
     return {"applied_count": len(details), "operations": details}

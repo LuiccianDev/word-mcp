@@ -168,96 +168,115 @@ def core_merge_documents(
     return target_filename
 
 
+def _resolve_pdf_output_path(filename: str, output_filename: str | None) -> str:
+    """Resolve and normalize the target PDF output path."""
+    if not output_filename:
+        base_name, _ = os.path.splitext(filename)
+        resolved = f"{base_name}.pdf"
+    elif not output_filename.lower().endswith(".pdf"):
+        resolved = f"{output_filename}.pdf"
+    else:
+        resolved = output_filename
+
+    if not os.path.isabs(resolved):
+        resolved = os.path.abspath(resolved)
+    return resolved
+
+
+def _convert_with_docx2pdf(
+    filename: str, output_filename: str, *, prior_error: Exception | None = None
+) -> str:
+    """Convert a .docx file to PDF using docx2pdf."""
+    try:
+        from docx2pdf import convert
+
+        convert(filename, output_filename)
+        return output_filename
+    except ImportError as exc:
+        if prior_error is not None:
+            raise ConfigurationError(
+                f"PDF conversion requires LibreOffice or docx2pdf ({prior_error}).",
+                suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
+            ) from exc
+        raise ConfigurationError(
+            "docx2pdf is required for PDF conversion on Windows.",
+            suggestion="Install docx2pdf and ensure Microsoft Word is available.",
+        ) from exc
+    except Exception as exc:
+        if prior_error is not None:
+            raise DocumentProcessingError(
+                f"PDF conversion failed. LibreOffice error: {prior_error}. Fallback error: {exc}",
+                suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
+            ) from exc
+        raise DocumentProcessingError(
+            f"PDF conversion failed: {exc}",
+            suggestion="Verify Microsoft Word is available and the document is not locked.",
+        ) from exc
+
+
+def _convert_with_libreoffice(
+    filename: str, output_filename: str, output_dir: str, system: str
+) -> tuple[str | None, Exception | None]:
+    """Attempt headless LibreOffice conversion into a staged directory."""
+    lo_commands = (
+        ["libreoffice", "soffice"]
+        if system == "Linux"
+        else ["soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice"]
+    )
+    last_error: Exception | None = None
+    for cmd_name in lo_commands:
+        try:
+            with tempfile.TemporaryDirectory(
+                dir=output_dir, prefix=".word_mcp_pdf_"
+            ) as staging_dir:
+                cmd = [
+                    cmd_name,
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    staging_dir,
+                    filename,
+                ]
+                # Static executable allowlist, shell=False, and sandbox-validated filename.
+                subprocess.run(  # noqa: S603
+                    cmd, capture_output=True, text=True, timeout=60, check=True
+                )
+
+                base_name = os.path.basename(filename)
+                pdf_base_name = os.path.splitext(base_name)[0] + ".pdf"
+                staged_pdf = os.path.join(staging_dir, pdf_base_name)
+
+                if not os.path.isfile(staged_pdf):
+                    raise subprocess.SubprocessError(
+                        "LibreOffice exited cleanly without producing a PDF output file."
+                    )
+
+                os.replace(staged_pdf, output_filename)
+            return output_filename, None
+        except (subprocess.SubprocessError, FileNotFoundError) as exc:
+            last_error = exc
+    return None, last_error
+
+
 def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> str:
     """Convert a Word document to PDF format."""
     filename = os.path.abspath(filename)
-    if not output_filename:
-        base_name, _ = os.path.splitext(filename)
-        output_filename = f"{base_name}.pdf"
-    elif not output_filename.lower().endswith(".pdf"):
-        output_filename = f"{output_filename}.pdf"
-
-    if not os.path.isabs(output_filename):
-        output_filename = os.path.abspath(output_filename)
-
+    output_filename = _resolve_pdf_output_path(filename, output_filename)
     output_dir = os.path.dirname(output_filename) or os.path.abspath(".")
     os.makedirs(output_dir, exist_ok=True)
 
     system = platform.system()
-
     if system == "Windows":
-        try:
-            from docx2pdf import convert
+        return _convert_with_docx2pdf(filename, output_filename)
 
-            convert(filename, output_filename)
-            return output_filename
-        except ImportError as exc:
-            raise ConfigurationError(
-                "docx2pdf is required for PDF conversion on Windows.",
-                suggestion="Install docx2pdf and ensure Microsoft Word is available.",
-            ) from exc
-        except Exception as exc:
-            raise DocumentProcessingError(
-                f"PDF conversion failed: {exc}",
-                suggestion="Verify Microsoft Word is available and the document is not locked.",
-            ) from exc
-
-    if system in ["Linux", "Darwin"]:
-        lo_commands = (
-            ["libreoffice", "soffice"]
-            if system == "Linux"
-            else ["soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice"]
+    if system in ("Linux", "Darwin"):
+        converted, last_error = _convert_with_libreoffice(
+            filename, output_filename, output_dir, system
         )
-
-        last_error: Exception | None = None
-        for cmd_name in lo_commands:
-            try:
-                with tempfile.TemporaryDirectory(
-                    dir=output_dir, prefix=".word_mcp_pdf_"
-                ) as staging_dir:
-                    cmd = [
-                        cmd_name,
-                        "--headless",
-                        "--convert-to",
-                        "pdf",
-                        "--outdir",
-                        staging_dir,
-                        filename,
-                    ]
-                    subprocess.run(
-                        cmd, capture_output=True, text=True, timeout=60, check=True
-                    )
-
-                    base_name = os.path.basename(filename)
-                    pdf_base_name = os.path.splitext(base_name)[0] + ".pdf"
-                    staged_pdf = os.path.join(staging_dir, pdf_base_name)
-
-                    if not os.path.isfile(staged_pdf):
-                        raise subprocess.SubprocessError(
-                            "LibreOffice exited cleanly without producing a PDF output file."
-                        )
-
-                    os.replace(staged_pdf, output_filename)
-                return output_filename
-            except (subprocess.SubprocessError, FileNotFoundError) as exc:
-                last_error = exc
-                continue
-
-        try:
-            from docx2pdf import convert
-
-            convert(filename, output_filename)
-            return output_filename
-        except ImportError as exc:
-            raise ConfigurationError(
-                f"PDF conversion requires LibreOffice or docx2pdf ({last_error}).",
-                suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
-            ) from exc
-        except Exception as exc:
-            raise DocumentProcessingError(
-                f"PDF conversion failed. LibreOffice error: {last_error}. Fallback error: {exc}",
-                suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
-            ) from exc
+        if converted is not None:
+            return converted
+        return _convert_with_docx2pdf(filename, output_filename, prior_error=last_error)
 
     raise ConfigurationError(
         f"Unsupported platform for PDF conversion: {system}",

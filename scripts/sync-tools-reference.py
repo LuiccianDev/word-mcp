@@ -72,7 +72,7 @@ def sync_tools_reference(doc_path: Path = DOC_PATH) -> int:
             re.MULTILINE | re.DOTALL,
         )
         text, count = pattern.subn(
-            lambda match: f"{match.group(1)}{render_signature_block(fn)}\n\n",
+            lambda match, fn=fn: f"{match.group(1)}{render_signature_block(fn)}\n\n",
             text,
             count=1,
         )

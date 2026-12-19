@@ -8,16 +8,13 @@ in document sections.
 from docx.document import Document
 
 
-def core_set_section_header(
-    doc: Document, text: str, section_idx: int = 0, is_primary: bool = True
-) -> None:
-    """Set the header text for a specific section.
+def core_set_section_header(doc: Document, text: str, section_idx: int = 0) -> None:
+    """Set the primary header text for a specific section.
 
     Args:
         doc: The Word document object.
         text: The text to add to the header.
         section_idx: The index of the section to modify (default is 0 for the first section).
-        is_primary: Whether to modify the primary header. Currently only primary is supported via simple API.
 
     Raises:
         IndexError: If the section index is out of bounds.
@@ -31,7 +28,6 @@ def core_set_section_header(
     section = sections[section_idx]
 
     # In python-docx, section.header is the primary header.
-    # To modify first page or even page headers, different properties exist.
     header = section.header
 
     # Prevent inherited headers if we're explicitly setting one
@@ -44,16 +40,13 @@ def core_set_section_header(
         header.add_paragraph(text)
 
 
-def core_set_section_footer(
-    doc: Document, text: str, section_idx: int = 0, is_primary: bool = True
-) -> None:
-    """Set the footer text for a specific section.
+def core_set_section_footer(doc: Document, text: str, section_idx: int = 0) -> None:
+    """Set the primary footer text for a specific section.
 
     Args:
         doc: The Word document object.
         text: The text to add to the footer.
         section_idx: The index of the section to modify.
-        is_primary: Whether to modify the primary footer.
 
     Raises:
         IndexError: If the section index is out of bounds.

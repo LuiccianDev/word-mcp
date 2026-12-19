@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Any
+from typing import Any, ClassVar
 
 from docx.opc.exceptions import PackageNotFoundError
 
@@ -30,7 +30,7 @@ class ExceptionTool:
     """Single authoritative translator from exceptions into OperationError payloads."""
 
     # Specific subclasses must precede base classes (e.g. SecurityError before PermissionError before OSError).
-    EXCEPTION_MAPPING: dict[type[Exception], dict[str, Any]] = {
+    EXCEPTION_MAPPING: ClassVar[dict[type[Exception], dict[str, Any]]] = {
         SecurityError: {
             "error_type": "security_violation",
             "recoverable": False,
@@ -126,7 +126,7 @@ class ExceptionTool:
         Suggestion precedence:
             1. Explicit ``suggestion`` argument
             2. ``getattr(exception, "suggestion", None)``
-            3. ``_get_suggestion(error_type, exception)``
+            3. ``_get_suggestion(error_type)``
         """
         error_info = ExceptionTool.get_error_info(exception)
         exc_suggestion = getattr(exception, "suggestion", None)
@@ -136,7 +136,7 @@ class ExceptionTool:
             else (
                 exc_suggestion
                 if exc_suggestion is not None
-                else ExceptionTool._get_suggestion(error_info["error_type"], exception)
+                else ExceptionTool._get_suggestion(error_info["error_type"])
             )
         )
 
@@ -194,7 +194,7 @@ class ExceptionTool:
         return final_error.model_dump(exclude=exclude)
 
     @staticmethod
-    def _get_suggestion(error_type: str, exception: Exception) -> str | None:
+    def _get_suggestion(error_type: str) -> str | None:
         """Get a helpful suggestion based on error type."""
         suggestions = {
             "security_violation": (

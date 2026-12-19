@@ -7,9 +7,9 @@ from word_mcp.core.protection import (
     core_add_protection_info,
     core_verify_document_protection,
     hash_password,
+    remove_protection_info,
     verify_password,
 )
-from word_mcp.exception.unprotect import remove_protection_info
 from word_mcp.tools.protection_tools import add_restricted_editing
 
 
@@ -107,3 +107,23 @@ class TestRestrictedEditingProtection:
         assert success is True
         assert "successfully" in msg
         assert not metadata_file.exists()
+
+    def test_legacy_unprotect_reexport_emits_deprecation_warning(
+        self, tmp_path, caplog
+    ):
+        from word_mcp.exception.unprotect import (
+            remove_protection_info as legacy_remove,
+        )
+
+        doc_file = tmp_path / "legacy_unprotect.docx"
+        Document().save(str(doc_file))
+
+        with (
+            pytest.warns(DeprecationWarning, match="word_mcp.core.protection"),
+            caplog.at_level("WARNING", logger="word_mcp.exception.unprotect"),
+        ):
+            success, msg = legacy_remove(str(doc_file))
+
+        assert success is False
+        assert msg == "Document is not protected"
+        assert "deprecated" in caplog.text.lower()

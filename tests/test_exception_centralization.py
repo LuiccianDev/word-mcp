@@ -113,15 +113,15 @@ class TestExceptionTool:
 
     def test_get_suggestion(self):
         """Test _get_suggestion returns appropriate suggestions."""
-        suggestion = ExceptionTool._get_suggestion("document_processing", Exception())
+        suggestion = ExceptionTool._get_suggestion("document_processing")
         assert suggestion is not None
         assert "document" in suggestion.lower() or "format" in suggestion.lower()
 
-        suggestion = ExceptionTool._get_suggestion("validation", Exception())
+        suggestion = ExceptionTool._get_suggestion("validation")
         assert suggestion is not None
         assert "input" in suggestion.lower() or "parameter" in suggestion.lower()
 
-        suggestion = ExceptionTool._get_suggestion("file_operation", Exception())
+        suggestion = ExceptionTool._get_suggestion("file_operation")
         assert suggestion is not None
         assert "permission" in suggestion.lower() or "file" in suggestion.lower()
 

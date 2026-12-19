@@ -10,7 +10,7 @@ from docx import Document
 from word_mcp.tools import footnote_tools
 
 
-@pytest.fixture  # type: ignore[misc]
+@pytest.fixture
 def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
     """Create a temporary .docx file for testing."""
     file_path = tmp_path / "test_document.docx"
@@ -20,7 +20,7 @@ def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
     yield str(file_path)
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_add_footnote_to_document(temp_docx_file: str) -> None:
     """Test adding a footnote to a document."""
     result = await footnote_tools.add_footnote_to_document(
@@ -29,7 +29,7 @@ async def test_add_footnote_to_document(temp_docx_file: str) -> None:
     assert "Footnote" in result["message"]
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_add_endnote_to_document(temp_docx_file: str) -> None:
     """Test adding an endnote to a document."""
     result = await footnote_tools.add_endnote_to_document(
@@ -38,7 +38,7 @@ async def test_add_endnote_to_document(temp_docx_file: str) -> None:
     assert "Endnote" in result["message"]
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_convert_footnotes_to_endnotes_in_document(temp_docx_file: str) -> None:
     """Test converting footnotes to endnotes."""
     # First, add a footnote to convert

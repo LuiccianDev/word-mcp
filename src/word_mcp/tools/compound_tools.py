@@ -158,15 +158,9 @@ class ActionSpec:
             "optional": dict(self.optional),
         }
 
-    def bind_and_validate(
-        self, group: str, raw_params: dict[str, Any] | None
-    ) -> dict[str, Any]:
-        """Normalize aliases, reject unknown/missing params, and validate/coerce types."""
-        where = f"{group} action '{self.name}'"
-        params = dict(raw_params or {})
-        valid_list = [p.name for p in self.parameters]
-        valid_names = set(valid_list)
-
+    def _normalize_aliases(
+        self, where: str, params: dict[str, Any], valid_names: set[str]
+    ) -> None:
         for alias, canonical in _PARAM_ALIASES.items():
             if (
                 alias in params
@@ -179,27 +173,9 @@ class ActionSpec:
                     )
                 params[canonical] = params.pop(alias)
 
-        unknown = sorted(set(params) - valid_names)
-        if unknown:
-            hints = "".join(_format_suggestion(key, valid_list) for key in unknown)
-            valid_str = ", ".join(valid_list) or "none"
-            raise ToolError(
-                f"{where}: unknown parameter(s) {unknown}.{hints} "
-                f"Valid parameters: {valid_str}."
-            )
-
-        for req_name in self.required:
-            if req_name not in params:
-                req_str = (
-                    ", ".join(f"{k} ({tp})" for k, tp in self.required.items())
-                    or "none"
-                )
-                opt_str = ", ".join(self.optional) or "none"
-                raise ToolError(
-                    f"{where}: missing required parameter '{req_name}'. "
-                    f"Required parameters: {req_str}. Optional parameters: {opt_str}."
-                )
-
+    def _validate_param_values(
+        self, where: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {}
         for param in self.parameters:
             if param.name not in params:
@@ -223,8 +199,41 @@ class ActionSpec:
                         f"expected {expected}, got {type(value).__name__}"
                     ) from exc
             kwargs[param.name] = value
-
         return kwargs
+
+    def bind_and_validate(
+        self, group: str, raw_params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Normalize aliases, reject unknown/missing params, and validate/coerce types."""
+        where = f"{group} action '{self.name}'"
+        params = dict(raw_params or {})
+        valid_list = [p.name for p in self.parameters]
+        valid_names = set(valid_list)
+
+        self._normalize_aliases(where, params, valid_names)
+
+        unknown = sorted(set(params) - valid_names)
+        if unknown:
+            hints = "".join(_format_suggestion(key, valid_list) for key in unknown)
+            valid_str = ", ".join(valid_list) or "none"
+            raise ToolError(
+                f"{where}: unknown parameter(s) {unknown}.{hints} "
+                f"Valid parameters: {valid_str}."
+            )
+
+        for req_name in self.required:
+            if req_name not in params:
+                req_str = (
+                    ", ".join(f"{k} ({tp})" for k, tp in self.required.items())
+                    or "none"
+                )
+                opt_str = ", ".join(self.optional) or "none"
+                raise ToolError(
+                    f"{where}: missing required parameter '{req_name}'. "
+                    f"Required parameters: {req_str}. Optional parameters: {opt_str}."
+                )
+
+        return self._validate_param_values(where, params)
 
 
 @dataclass(frozen=True)

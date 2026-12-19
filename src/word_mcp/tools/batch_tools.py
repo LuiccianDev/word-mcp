@@ -15,12 +15,24 @@ from word_mcp.core.batch import (
     validate_batch_elements,
 )
 from word_mcp.core.document_context import document_context
+from word_mcp.exception import ValidationError
 from word_mcp.models.response_models import BuildDocumentResult
 from word_mcp.validation.document_validators import (
     PathAccess,
     PathRule,
     tool_boundary,
 )
+
+
+def _require_resolved_filename(filename: str | None) -> str:
+    """Ensure tool_boundary resolved a target filename."""
+    if filename is None:
+        raise ValidationError(
+            "Missing required parameter 'filename'.",
+            suggestion="Provide a valid path for 'filename' (or 'file_path').",
+            details={"param": "filename"},
+        )
+    return filename
 
 
 @tool_boundary(
@@ -50,9 +62,8 @@ async def build_document(
     page_size: str | None = None,
 ) -> dict[str, Any]:
     """Build a complete Word document with typography, margins, header/footer and content in a single pass."""
-    assert filename is not None
+    target = _require_resolved_filename(filename)
     validate_batch_elements(elements)
-    target = filename
     with document_context(target, mode="write") as doc:
         res = core_build_document(
             doc=doc,
@@ -108,8 +119,7 @@ async def create_from_markdown(
     page_size: str | None = None,
 ) -> dict[str, Any]:
     """Create a styled Word document directly from Markdown text in a single pass."""
-    assert filename is not None
-    target = filename
+    target = _require_resolved_filename(filename)
     with document_context(target, mode="write") as doc:
         res = core_create_from_markdown(
             doc=doc,
@@ -148,9 +158,8 @@ async def batch_add_content(
     file_path: str | None = None,
 ) -> dict[str, Any]:
     """Append multiple content blocks (headings, paragraphs, tables, lists) to an existing document in one pass."""
-    assert filename is not None
+    target = _require_resolved_filename(filename)
     validate_batch_elements(elements)
-    target = filename
     with document_context(target, mode="write") as doc:
         counts, total, rendered_summary = render_elements_batch(doc, elements)
     summary = rendered_summary if rendered_summary else "No elements added"

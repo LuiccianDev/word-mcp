@@ -2,7 +2,9 @@
 Register all tools with the MCP server.
 """
 
+import logging
 import os
+import warnings
 from collections.abc import Callable
 from typing import Any
 
@@ -21,6 +23,8 @@ from word_mcp.tools import (
 from word_mcp.tools.compound_tools import register_compound_tools
 
 
+logger = logging.getLogger(__name__)
+
 _TOOL_MODE_ALIASES: dict[str, str] = {
     "compound": "compound",
     "full": "full",
@@ -34,12 +38,28 @@ def get_tool_mode() -> str:
     Reads ``WORD_MCP_TOOLS`` (falling back to legacy ``WORD_MCP_TOOL_MODE``)
     and defaults to ``compound`` (9 tools).
     """
-    raw_mode = (
-        os.environ.get("WORD_MCP_TOOLS")
-        or os.environ.get("WORD_MCP_TOOL_MODE")
-        or "compound"
-    )
+    word_mcp_tools = os.environ.get("WORD_MCP_TOOLS")
+    if word_mcp_tools:
+        raw_mode = word_mcp_tools
+    else:
+        legacy_mode = os.environ.get("WORD_MCP_TOOL_MODE")
+        if legacy_mode:
+            msg = (
+                "Environment variable 'WORD_MCP_TOOL_MODE' is deprecated; "
+                "use 'WORD_MCP_TOOLS' instead."
+            )
+            warnings.warn(msg, DeprecationWarning, stacklevel=2)
+            logger.warning("%s", msg)
+            raw_mode = legacy_mode
+        else:
+            raw_mode = "compound"
+
     mode = raw_mode.strip().lower()
+    if mode == "granular":
+        alias_msg = "Tool mode alias 'granular' is deprecated; use 'full' in WORD_MCP_TOOLS instead."
+        warnings.warn(alias_msg, DeprecationWarning, stacklevel=2)
+        logger.warning("%s", alias_msg)
+
     normalized = _TOOL_MODE_ALIASES.get(mode)
     if normalized is None:
         raise ValueError(

@@ -96,9 +96,8 @@ def test_response_format_scope_is_documented() -> None:
     match = re.search(r"## Response Format\n(.*?)(?=\n## )", text, re.DOTALL)
     assert match
     body = match.group(1)
-    assert "does not change the output shape" in body
-    assert "get_document_info" in body
-    assert "list_available_documents" in body
+    assert "structured JSON" in body
+    assert "response_format" not in text
 
 
 def test_readme_does_not_claim_heading_hierarchy_outline() -> None:

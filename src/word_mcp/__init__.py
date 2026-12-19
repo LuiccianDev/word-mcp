@@ -31,10 +31,6 @@ from word_mcp.exception import (
 
 
 __all__ = [
-    "__version__",
-    "__author__",
-    "__description__",
-    "__title__",
     "ConfigurationError",
     "DocumentProcessingError",
     "ExceptionTool",
@@ -42,4 +38,8 @@ __all__ = [
     "SecurityError",
     "StyleError",
     "ValidationError",
+    "__author__",
+    "__description__",
+    "__title__",
+    "__version__",
 ]

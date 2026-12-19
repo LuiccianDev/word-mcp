@@ -10,7 +10,7 @@ from docx import Document
 from word_mcp.tools import format_tools
 
 
-@pytest.fixture  # type: ignore[misc]
+@pytest.fixture
 def temp_docx_file_with_content(tmp_path: Path) -> Generator[str, None, None]:
     """Create a temporary .docx file with content for testing."""
     file_path = tmp_path / "test_document.docx"
@@ -21,7 +21,7 @@ def temp_docx_file_with_content(tmp_path: Path) -> Generator[str, None, None]:
     yield str(file_path)
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_format_text(temp_docx_file_with_content: str) -> None:
     """Test formatting a range of text in a paragraph."""
     result = await format_tools.format_text(
@@ -30,7 +30,7 @@ async def test_format_text(temp_docx_file_with_content: str) -> None:
     assert result["status"] == "success"
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_format_table(temp_docx_file_with_content: str) -> None:
     """Test formatting a table."""
     result = await format_tools.format_table(

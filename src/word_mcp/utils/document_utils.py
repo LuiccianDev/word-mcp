@@ -19,18 +19,18 @@ from docx.document import Document as DocumentType
 
 def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
     """Extract all non-empty paragraph and table text from an open Document."""
-    text_parts: list[str] = []
-
-    for paragraph in doc.paragraphs:
-        if paragraph.text.strip():
-            text_parts.append(paragraph.text)
+    text_parts: list[str] = [
+        paragraph.text for paragraph in doc.paragraphs if paragraph.text.strip()
+    ]
 
     for table in doc.tables:
         for row in table.rows:
             for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    if paragraph.text.strip():
-                        text_parts.append(paragraph.text)
+                text_parts.extend(
+                    paragraph.text
+                    for paragraph in cell.paragraphs
+                    if paragraph.text.strip()
+                )
 
     return {"status": "success", "text": "\n".join(text_parts)}
 

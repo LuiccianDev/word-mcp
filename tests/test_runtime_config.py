@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import unittest
+import warnings
 from contextlib import redirect_stderr, redirect_stdout
 
 
@@ -12,7 +13,14 @@ class TestRuntimeConfig(unittest.TestCase):
 
     def setUp(self) -> None:
         self._env_backup = os.environ.copy()
-        for key in ("WORD_MCP_LOG_LEVEL", "WORD_MCP_DEV_MODE", "WORD_MCP_TOOLS"):
+        for key in (
+            "WORD_MCP_LOG_LEVEL",
+            "WORD_MCP_DEV_MODE",
+            "WORD_MCP_TOOLS",
+            "WORD_MCP_TOOL_MODE",
+            "WORD_MCP_DIRS",
+            "MCP_ALLOWED_DIRECTORIES",
+        ):
             os.environ.pop(key, None)
         logger = logging.getLogger("word_mcp")
         self._orig_handlers = logger.handlers[:]
@@ -98,6 +106,71 @@ class TestRuntimeConfig(unittest.TestCase):
         self.assertIn("unit_test", output)
         self.assertIn("Traceback (most recent call last):", output)
         self.assertIn("RuntimeError: boom", output)
+
+    def test_legacy_mcp_allowed_directories_emits_deprecation_and_log_warning(
+        self,
+    ) -> None:
+        from word_mcp.utils.security import get_allowed_directories
+
+        os.environ["MCP_ALLOWED_DIRECTORIES"] = "./documents"
+        with (
+            warnings.catch_warnings(record=True) as caught,
+            self.assertLogs("word_mcp.utils.security", level="WARNING") as logs,
+        ):
+            warnings.simplefilter("always")
+            dirs = get_allowed_directories()
+
+        self.assertEqual(len(dirs), 1)
+        self.assertTrue(
+            any(
+                issubclass(w.category, DeprecationWarning)
+                and "MCP_ALLOWED_DIRECTORIES" in str(w.message)
+                for w in caught
+            )
+        )
+        self.assertTrue(any("MCP_ALLOWED_DIRECTORIES" in msg for msg in logs.output))
+
+    def test_legacy_tool_mode_env_var_emits_deprecation_and_log_warning(self) -> None:
+        from word_mcp.tools.register_tools import get_tool_mode
+
+        os.environ["WORD_MCP_TOOL_MODE"] = "full"
+        with (
+            warnings.catch_warnings(record=True) as caught,
+            self.assertLogs("word_mcp.tools.register_tools", level="WARNING") as logs,
+        ):
+            warnings.simplefilter("always")
+            mode = get_tool_mode()
+
+        self.assertEqual(mode, "full")
+        self.assertTrue(
+            any(
+                issubclass(w.category, DeprecationWarning)
+                and "WORD_MCP_TOOL_MODE" in str(w.message)
+                for w in caught
+            )
+        )
+        self.assertTrue(any("WORD_MCP_TOOL_MODE" in msg for msg in logs.output))
+
+    def test_granular_alias_emits_deprecation_and_log_warning(self) -> None:
+        from word_mcp.tools.register_tools import get_tool_mode
+
+        os.environ["WORD_MCP_TOOLS"] = "granular"
+        with (
+            warnings.catch_warnings(record=True) as caught,
+            self.assertLogs("word_mcp.tools.register_tools", level="WARNING") as logs,
+        ):
+            warnings.simplefilter("always")
+            mode = get_tool_mode()
+
+        self.assertEqual(mode, "full")
+        self.assertTrue(
+            any(
+                issubclass(w.category, DeprecationWarning)
+                and "granular" in str(w.message)
+                for w in caught
+            )
+        )
+        self.assertTrue(any("granular" in msg for msg in logs.output))
 
 
 if __name__ == "__main__":

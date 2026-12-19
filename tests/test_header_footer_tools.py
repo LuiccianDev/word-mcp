@@ -47,3 +47,16 @@ async def test_add_header_invalid_section(temp_docx_file: str) -> None:
     result = await format_tools.add_header(temp_docx_file, "Test", section_index=5)
     assert result["status"] == "error"
     assert "out of bounds" in result["message"]
+
+
+def test_headers_footers_core_contract_has_no_is_primary_param() -> None:
+    """core_set_section_header and core_set_section_footer must not expose dead is_primary."""
+    import inspect
+
+    from word_mcp.core.headers_footers import (
+        core_set_section_footer,
+        core_set_section_header,
+    )
+
+    for fn in (core_set_section_header, core_set_section_footer):
+        assert "is_primary" not in inspect.signature(fn).parameters

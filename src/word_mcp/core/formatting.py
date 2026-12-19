@@ -46,6 +46,78 @@ def _copy_base_props(
         target_run.font.color.rgb = color_rgb
 
 
+def _snapshot_paragraph_runs(
+    paragraph: Any, fallback_text: str
+) -> list[tuple[str, Any, Any, Any, Any, Any, Any]]:
+    """Capture run text and base formatting before rebuilding paragraph runs."""
+    snapshots: list[tuple[str, Any, Any, Any, Any, Any, Any]] = [
+        (
+            run.text,
+            run.bold,
+            run.italic,
+            run.underline,
+            run.font.name if run.font else None,
+            run.font.size if run.font else None,
+            run.font.color.rgb if run.font and run.font.color else None,
+        )
+        for run in paragraph.runs
+        if run.text
+    ]
+    if not snapshots and fallback_text:
+        return [(fallback_text, None, None, None, None, None, None)]
+    return snapshots
+
+
+def _collect_applied_formatting(
+    bold: bool | None,
+    italic: bool | None,
+    underline: bool | None,
+    color: str | None,
+    font_size: int | None,
+    font_name: str | None,
+) -> tuple[dict[str, Any], RGBColor | None, Any]:
+    """Build the applied formatting summary and resolved color/size values."""
+    formatting_applied: dict[str, Any] = {}
+    if bold is not None:
+        formatting_applied["bold"] = bold
+    if italic is not None:
+        formatting_applied["italic"] = italic
+    if underline is not None:
+        formatting_applied["underline"] = underline
+
+    resolved_rgb: RGBColor | None = None
+    if color:
+        resolved_rgb, color_label = _resolve_color(color)
+        formatting_applied["color"] = color_label
+    if font_size is not None:
+        formatting_applied["font_size"] = font_size
+    if font_name:
+        formatting_applied["font_name"] = font_name
+    target_pt = Pt(font_size) if font_size is not None else None
+    return formatting_applied, resolved_rgb, target_pt
+
+
+def _split_run_segments(
+    r_text: str, cursor: int, start_pos: int, end_pos: int
+) -> list[tuple[str, bool]]:
+    """Split a run's text into (segment, in_target_range) chunks."""
+    r_end = cursor + len(r_text)
+    segments: list[tuple[str, bool]] = []
+    if cursor < start_pos:
+        prefix_end = min(r_end, start_pos)
+        if prefix_end > cursor:
+            segments.append((r_text[: prefix_end - cursor], False))
+    overlap_start = max(cursor, start_pos)
+    overlap_end = min(r_end, end_pos)
+    if overlap_start < overlap_end:
+        segments.append((r_text[overlap_start - cursor : overlap_end - cursor], True))
+    if r_end > end_pos:
+        suffix_start = max(cursor, end_pos)
+        if r_end > suffix_start:
+            segments.append((r_text[suffix_start - cursor :], False))
+    return segments
+
+
 def core_format_text(
     doc: DocumentType,
     paragraph_index: int,
@@ -71,64 +143,18 @@ def core_format_text(
         )
 
     target_text = text[start_pos:end_pos]
-    snapshots: list[tuple[str, Any, Any, Any, Any, Any, Any]] = []
-    for run in paragraph.runs:
-        if not run.text:
-            continue
-        snapshots.append(
-            (
-                run.text,
-                run.bold,
-                run.italic,
-                run.underline,
-                run.font.name if run.font else None,
-                run.font.size if run.font else None,
-                run.font.color.rgb if run.font and run.font.color else None,
-            )
-        )
-    if not snapshots and text:
-        snapshots = [(text, None, None, None, None, None, None)]
+    snapshots = _snapshot_paragraph_runs(paragraph, text)
 
     for r_el in list(paragraph._p.findall(qn("w:r"))):
         paragraph._p.remove(r_el)
 
-    formatting_applied: dict[str, Any] = {}
-    if bold is not None:
-        formatting_applied["bold"] = bold
-    if italic is not None:
-        formatting_applied["italic"] = italic
-    if underline is not None:
-        formatting_applied["underline"] = underline
-
-    resolved_rgb: RGBColor | None = None
-    if color:
-        resolved_rgb, color_label = _resolve_color(color)
-        formatting_applied["color"] = color_label
-    if font_size is not None:
-        formatting_applied["font_size"] = font_size
-    if font_name:
-        formatting_applied["font_name"] = font_name
-    target_pt = Pt(font_size) if font_size is not None else None
+    formatting_applied, resolved_rgb, target_pt = _collect_applied_formatting(
+        bold, italic, underline, color, font_size, font_name
+    )
 
     cursor = 0
     for r_text, r_bold, r_italic, r_underline, r_fname, r_fsize, r_color in snapshots:
-        r_end = cursor + len(r_text)
-        segments: list[tuple[str, bool]] = []
-        if cursor < start_pos:
-            prefix_end = min(r_end, start_pos)
-            if prefix_end > cursor:
-                segments.append((r_text[: prefix_end - cursor], False))
-        overlap_start = max(cursor, start_pos)
-        overlap_end = min(r_end, end_pos)
-        if overlap_start < overlap_end:
-            segments.append(
-                (r_text[overlap_start - cursor : overlap_end - cursor], True)
-            )
-        if r_end > end_pos:
-            suffix_start = max(cursor, end_pos)
-            if r_end > suffix_start:
-                segments.append((r_text[suffix_start - cursor :], False))
-
+        segments = _split_run_segments(r_text, cursor, start_pos, end_pos)
         for seg_text, in_target in segments:
             new_run = paragraph.add_run(seg_text)
             _copy_base_props(
@@ -138,8 +164,7 @@ def core_format_text(
                 _copy_base_props(
                     new_run, bold, italic, underline, font_name, target_pt, resolved_rgb
                 )
-
-        cursor = r_end
+        cursor += len(r_text)
 
     return {
         "paragraph_index": paragraph_index,

@@ -30,9 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Expanded Ruff lint rules (`B`, `SIM`, `UP`, `PERF`, `S`, `PLW`, `RUF`, `C901`) with test-scoped security ignores, scoped Mypy `ignore_missing_imports` overrides to `msoffcrypto` and `docx2pdf`, and refactored high-complexity functions across `src/` and `scripts/` to satisfy `C901 <= 10`.
+- Replaced `assert` statements in `tools/batch_tools.py` with explicit `ValidationError` checks and removed obsolete `# type: ignore[misc]` comments across tests.
+
+### Deprecated
+- Deprecated legacy environment variables `MCP_ALLOWED_DIRECTORIES` (use `WORD_MCP_DIRS`), `WORD_MCP_TOOL_MODE` (use `WORD_MCP_TOOLS`), the `"granular"` tool mode alias (use `"full"`), and `word_mcp.exception.unprotect` (use `word_mcp.core.protection`) with `DeprecationWarning` and structured warning logs.
 
 ### Removed
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.
+- Removed dead parameters `response_format` from `tools/document_tools.py`, `is_primary` from `core/headers_footers.py`, and unused `exception` from `ExceptionTool._get_suggestion`.
 
 ---
 

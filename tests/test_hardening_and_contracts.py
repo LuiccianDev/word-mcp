@@ -225,20 +225,24 @@ def test_atomic_write_and_document_context_rollback_on_exception(
     doc.add_paragraph("Original content")
     doc.save(doc_path)
 
-    with pytest.raises(RuntimeError, match="abort"):
-        with document_context(str(doc_path), mode="write") as opened:
-            opened.add_paragraph("Unsaved change")
-            raise RuntimeError("abort")
+    with (
+        pytest.raises(RuntimeError, match="abort"),
+        document_context(str(doc_path), mode="write") as opened,
+    ):
+        opened.add_paragraph("Unsaved change")
+        raise RuntimeError("abort")
 
     reloaded = Document(doc_path)
     assert [p.text for p in reloaded.paragraphs] == ["Original content"]
     leftovers = [p for p in tmp_path.iterdir() if p.name != "atomic.docx"]
     assert leftovers == []
 
-    with pytest.raises(ValueError, match="mid-write"):
-        with atomic_write_target(doc_path) as tmp_target:
-            tmp_target.write_bytes(b"partial-corrupt")
-            raise ValueError("mid-write")
+    with (
+        pytest.raises(ValueError, match="mid-write"),
+        atomic_write_target(doc_path) as tmp_target,
+    ):
+        tmp_target.write_bytes(b"partial-corrupt")
+        raise ValueError("mid-write")
 
     reloaded_after = Document(doc_path)
     assert [p.text for p in reloaded_after.paragraphs] == ["Original content"]
@@ -709,7 +713,7 @@ def test_cli_main_runs_stdio_transport(monkeypatch: pytest.MonkeyPatch) -> None:
             calls.append(kwargs)
 
     monkeypatch.setattr(sys, "argv", ["luiccian-word-mcp"])
-    monkeypatch.setattr(server_mod, "create_server", lambda: _StubServer())
+    monkeypatch.setattr(server_mod, "create_server", _StubServer)
 
     main()
     assert calls == [{"transport": "stdio"}]

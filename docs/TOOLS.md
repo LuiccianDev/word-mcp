@@ -162,7 +162,7 @@ Create a copy of an existing Word document.
 ### `get_document_info`
 
 ```python
-get_document_info(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_info(filename: str) -> dict[str, typing.Any]
 ```
 
 Get metadata and properties of a Word document.
@@ -170,18 +170,17 @@ Get metadata and properties of a Word document.
 **Parameters:**
 
 - `filename` (str): Path to the Word document
-- `response_format` (str, optional): Format of response - "markdown" for human-readable or "json" for structured data (default: "markdown")
 
 **Returns:**
 
-- dict: Returns `{"status", "properties", "response_format"}`. `properties` contains `author`, `title`, `subject`, `keywords`, `comments`, `category`, `last_modified_by`, `created`, `modified`, `filename`, `path`, `size_kb`. Page count is not computed; the OpenXML package does not expose a reliable page total without rendering.
+- dict: Returns `{"status", "properties"}`. `properties` contains `author`, `title`, `subject`, `keywords`, `comments`, `category`, `last_modified_by`, `created`, `modified`, `filename`, `path`, `size_kb`. Page count is not computed; the OpenXML package does not expose a reliable page total without rendering.
 
 ---
 
 ### `get_document_text`
 
 ```python
-get_document_text(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_text(filename: str) -> dict[str, typing.Any]
 ```
 
 Extract all text from a Word document.
@@ -189,7 +188,6 @@ Extract all text from a Word document.
 **Parameters:**
 
 - `filename` (str): Path to the Word document
-- `response_format` (str, optional): Format of response - "markdown" for human-readable or "json" for structured data (default: "markdown")
 
 **Returns:**
 
@@ -200,7 +198,7 @@ Extract all text from a Word document.
 ### `get_document_outline`
 
 ```python
-get_document_outline(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_outline(filename: str) -> dict[str, typing.Any]
 ```
 
 Get the structure/outline of a Word document including paragraphs and tables.
@@ -208,7 +206,6 @@ Get the structure/outline of a Word document including paragraphs and tables.
 **Parameters:**
 
 - `filename` (str): Path to the Word document
-- `response_format` (str, optional): Format of response - "markdown" for human-readable or "json" for structured data (default: "markdown")
 
 **Returns:**
 
@@ -219,7 +216,7 @@ Get the structure/outline of a Word document including paragraphs and tables.
 ### `list_available_documents`
 
 ```python
-list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20, response_format: str = 'markdown') -> dict[str, typing.Any]
+list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20) -> dict[str, typing.Any]
 ```
 
 List all .docx files in the specified or allowed directories with pagination support. Only top-level `.docx` files in allowed directories are scanned.
@@ -229,7 +226,6 @@ List all .docx files in the specified or allowed directories with pagination sup
 - `directory` (str, optional): Directory to search (default: all allowed directories)
 - `page` (int, optional): Page number for pagination (1-based, default: 1)
 - `page_size` (int, optional): Number of documents per page (default: 20, max: 100)
-- `response_format` (str, optional): Format of response - "markdown" or "json" (default: "markdown")
 
 **Returns:**
 
@@ -244,7 +240,7 @@ List all .docx files in the specified or allowed directories with pagination sup
 ### `merge_documents`
 
 ```python
-merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True, response_format: str = 'markdown') -> dict[str, typing.Any]
+merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True) -> dict[str, typing.Any]
 ```
 
 Merge multiple Word documents into a single document.
@@ -254,7 +250,6 @@ Merge multiple Word documents into a single document.
 - `target_filename` (str): Path to the target document
 - `source_filenames` (list[str]): List of source document paths to merge
 - `add_page_breaks` (bool, optional): Add page breaks between documents (default: True)
-- `response_format` (str, optional): Format of response - "markdown" or "json" (default: "markdown")
 
 **Returns:**
 
@@ -893,18 +888,14 @@ Set the page layout orientation (portrait or landscape) for a specific section.
 
 ## Response Format
 
-The `response_format` parameter (`"markdown"` or `"json"`) is declared by `get_document_info`, `get_document_text`, `get_document_outline`, `list_available_documents`, and `merge_documents`. Only `get_document_info` and `list_available_documents` echo the value in the response, and it does not change the output shape.
-
-- `"markdown"` (default): Human-readable formatted text
-- `"json"`: Machine-readable structured data
+All tools return structured JSON dictionaries directly (typically containing `status` and operation-specific payload fields).
 
 Example:
 
 ```json
 {
   "status": "success",
-  "message": "Document created successfully",
-  "response_format": "json"
+  "message": "Document created successfully"
 }
 ```
 

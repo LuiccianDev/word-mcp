@@ -137,12 +137,12 @@ def test_core_build_document_report_and_apa_dynamic_elements():
     assert doc_report.settings.element.find(qn("w:updateFields")) is not None
 
     # Check nested bullet indentation
-    nested_p = [p for p in doc_report.paragraphs if p.text == "Nested child"][0]
+    nested_p = next(p for p in doc_report.paragraphs if p.text == "Nested child")
     assert nested_p.paragraph_format.left_indent is not None
     assert nested_p.paragraph_format.left_indent.cm > 0.5
 
     # Check APA hanging indent on references
-    ref_p = [p for p in doc_report.paragraphs if "Doe, J." in p.text][0]
+    ref_p = next(p for p in doc_report.paragraphs if "Doe, J." in p.text)
     assert ref_p.paragraph_format.left_indent.cm > 1.0
     assert ref_p.paragraph_format.first_line_indent.cm < -1.0
 

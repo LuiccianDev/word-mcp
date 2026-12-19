@@ -52,9 +52,7 @@ async def create_document(
 
 
 @validate_docx_read("filename")
-async def get_document_info(
-    filename: str, response_format: str = "markdown"
-) -> dict[str, Any]:
+async def get_document_info(filename: str) -> dict[str, Any]:
     """Get information about a Word document."""
     with document_context(filename, mode="read") as doc:
         properties: dict[str, Any] = core_get_core_properties(doc)
@@ -65,23 +63,18 @@ async def get_document_info(
     return {
         "status": "success",
         "properties": properties,
-        "response_format": response_format,
     }
 
 
 @validate_docx_read("filename", operation="get document text")
-async def get_document_text(
-    filename: str, response_format: str = "markdown"
-) -> dict[str, Any]:
+async def get_document_text(filename: str) -> dict[str, Any]:
     """Extract all text from a Word document."""
     with document_context(filename, mode="read") as doc:
         return core_extract_document_text(doc)
 
 
 @validate_docx_read("filename", operation="get document outline")
-async def get_document_outline(
-    filename: str, response_format: str = "markdown"
-) -> dict[str, Any]:
+async def get_document_outline(filename: str) -> dict[str, Any]:
     """Get the structure of a Word document."""
     with document_context(filename, mode="read") as doc:
         return core_get_document_structure(doc)
@@ -96,7 +89,6 @@ async def list_available_documents(
     directory: str | None = None,
     page: int = 1,
     page_size: int = 20,
-    response_format: str = "markdown",
 ) -> dict[str, Any]:
     """List all .docx files in the allowed directories with pagination support."""
     if page < 1:
@@ -157,7 +149,6 @@ async def list_available_documents(
             "total": total_documents,
             "has_more": has_more,
         },
-        "response_format": response_format,
     }
 
 
@@ -197,7 +188,6 @@ async def merge_documents(
     target_filename: str,
     source_filenames: list[str],
     add_page_breaks: bool = True,
-    response_format: str = "markdown",
 ) -> dict[str, Any]:
     """Merge multiple Word documents into a single document."""
     path = core_merge_documents(target_filename, source_filenames, add_page_breaks)

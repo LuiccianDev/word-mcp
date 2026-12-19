@@ -1,5 +1,6 @@
 """Tests for the document_tools module."""
 
+import inspect
 import os
 from collections.abc import Generator
 from pathlib import Path
@@ -11,7 +12,7 @@ from docx import Document
 from word_mcp.tools import document_tools
 
 
-@pytest.fixture  # type: ignore[misc]
+@pytest.fixture
 def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
     """Create a temporary .docx file for testing."""
     file_path = tmp_path / "test_document.docx"
@@ -23,7 +24,7 @@ def temp_docx_file(tmp_path: Path) -> Generator[str, None, None]:
     yield str(file_path)
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_create_document(tmp_path: Path) -> None:
     """Test creating a new document."""
     os.environ["WORD_MCP_DIRS"] = str(tmp_path)
@@ -36,37 +37,39 @@ async def test_create_document(tmp_path: Path) -> None:
     assert os.path.exists(file_path)
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_get_document_info(temp_docx_file: str) -> None:
     """Test getting document information."""
     result = await document_tools.get_document_info(temp_docx_file)
     assert isinstance(result, dict)
     assert "title" in result["properties"]
+    assert "response_format" not in result
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_get_document_text(temp_docx_file: str) -> None:
     """Test getting document text."""
     result = await document_tools.get_document_text(temp_docx_file)
     assert "This is a test" in result["text"]
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_get_document_outline(temp_docx_file: str) -> None:
     """Test getting document outline."""
     result = await document_tools.get_document_outline(temp_docx_file)
     assert isinstance(result, dict)
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_list_available_documents(temp_docx_file: str, tmp_path: Path) -> None:
     """Test listing available documents."""
     result = await document_tools.list_available_documents()
     assert result["status"] == "success"
     assert len(result["documents"]) > 0
+    assert "response_format" not in result
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_copy_document(temp_docx_file: str, tmp_path: Path) -> None:
     """Test copying a document."""
     dest_path = tmp_path / "copied_document.docx"
@@ -75,7 +78,7 @@ async def test_copy_document(temp_docx_file: str, tmp_path: Path) -> None:
     assert os.path.exists(dest_path)
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_read_document_range_by_section_and_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -122,7 +125,7 @@ async def test_read_document_range_by_section_and_empty(
     assert empty_res["truncated"] is False
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_read_document_range_truncates_on_max_chars(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -144,7 +147,7 @@ async def test_read_document_range_truncates_on_max_chars(
     assert res["total_paragraphs"] == 10
 
 
-@pytest.mark.asyncio  # type: ignore[misc]
+@pytest.mark.asyncio
 async def test_get_document_tables_metadata_and_paginated_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -181,3 +184,15 @@ async def test_get_document_tables_metadata_and_paginated_rows(
 
     bad_idx = await document_tools.get_document_tables(str(doc_path), table_index=99)
     assert bad_idx["status"] == "error"
+
+
+def test_document_tools_do_not_expose_dead_response_format_param() -> None:
+    """Document tools must not declare the removed response_format parameter."""
+    for fn in (
+        document_tools.get_document_info,
+        document_tools.get_document_text,
+        document_tools.get_document_outline,
+        document_tools.list_available_documents,
+        document_tools.merge_documents,
+    ):
+        assert "response_format" not in inspect.signature(fn).parameters
