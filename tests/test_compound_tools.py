@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastmcp.exceptions import ToolError
 
+from word_mcp.models.response_models import OperationError
 from word_mcp.server import create_server
 from word_mcp.utils.security import get_allowed_directories
 
@@ -34,6 +34,22 @@ async def _call_tool(server: Any, name: str, arguments: dict[str, Any]) -> Any:
     if hasattr(result, "structured_content") and result.structured_content is not None:
         return result.structured_content
     return result
+
+
+async def _call_tool_expect_validation_error(
+    server: Any, name: str, arguments: dict[str, Any], expected_substring: str
+) -> dict[str, Any]:
+    result = await server.call_tool(name, arguments)
+    assert result.is_error is True
+    assert isinstance(result.structured_content, dict)
+    payload = result.structured_content
+    parsed = OperationError.model_validate(payload)
+    assert parsed.status == "error"
+    assert parsed.error_type == "validation"
+    assert parsed.recoverable is False
+    assert parsed.suggestion
+    assert expected_substring in parsed.message
+    return payload
 
 
 @pytest.mark.asyncio
@@ -119,8 +135,9 @@ async def test_compound_unknown_action_raises_tool_error(
 ) -> None:
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     server = create_server()
-    with pytest.raises(ToolError, match="Unknown action"):
-        await _call_tool(server, "word_document", {"action": "nonexistent"})
+    await _call_tool_expect_validation_error(
+        server, "word_document", {"action": "nonexistent"}, "Unknown action"
+    )
 
 
 @pytest.mark.asyncio
@@ -130,18 +147,18 @@ async def test_compound_unknown_param_raises_tool_error(
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
     server = create_server()
-    with pytest.raises(ToolError, match="unknown parameter"):
-        await _call_tool(
-            server,
-            "word_document",
-            {
-                "action": "create",
-                "params": {
-                    "filename": str(tmp_path / "typo.docx"),
-                    "titel": "Typo Title",
-                },
+    await _call_tool_expect_validation_error(
+        server,
+        "word_document",
+        {
+            "action": "create",
+            "params": {
+                "filename": str(tmp_path / "typo.docx"),
+                "titel": "Typo Title",
             },
-        )
+        },
+        "unknown parameter",
+    )
 
 
 @pytest.mark.asyncio
@@ -150,8 +167,12 @@ async def test_compound_missing_required_param_raises_tool_error(
 ) -> None:
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     server = create_server()
-    with pytest.raises(ToolError, match="missing required parameter"):
-        await _call_tool(server, "word_document", {"action": "create", "params": {}})
+    await _call_tool_expect_validation_error(
+        server,
+        "word_document",
+        {"action": "create", "params": {}},
+        "missing required parameter",
+    )
 
 
 @pytest.mark.asyncio
@@ -217,8 +238,12 @@ async def test_compound_unknown_action_suggests_close_match(
 ) -> None:
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     server = create_server()
-    with pytest.raises(ToolError, match="Did you mean 'create'"):
-        await _call_tool(server, "word_document", {"action": "creat", "params": {}})
+    await _call_tool_expect_validation_error(
+        server,
+        "word_document",
+        {"action": "creat", "params": {}},
+        "Did you mean 'create'",
+    )
 
 
 @pytest.mark.asyncio
@@ -227,12 +252,12 @@ async def test_compound_unknown_param_suggests_close_match(
 ) -> None:
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     server = create_server()
-    with pytest.raises(ToolError, match="Did you mean 'filename'"):
-        await _call_tool(
-            server,
-            "word_document",
-            {"action": "info", "params": {"filname": "doc.docx"}},
-        )
+    await _call_tool_expect_validation_error(
+        server,
+        "word_document",
+        {"action": "info", "params": {"filname": "doc.docx"}},
+        "Did you mean 'filename'",
+    )
 
 
 @pytest.mark.asyncio
@@ -241,12 +266,12 @@ async def test_compound_missing_required_param_lists_expected_signature(
 ) -> None:
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     server = create_server()
-    with pytest.raises(ToolError, match="Required parameters:"):
-        await _call_tool(
-            server,
-            "word_content",
-            {"action": "add_heading", "params": {"filename": "doc.docx"}},
-        )
+    await _call_tool_expect_validation_error(
+        server,
+        "word_content",
+        {"action": "add_heading", "params": {"filename": "doc.docx"}},
+        "Required parameters:",
+    )
 
 
 @pytest.mark.asyncio
@@ -255,15 +280,15 @@ async def test_compound_type_mismatch_raises_clear_tool_error(
 ) -> None:
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     server = create_server()
-    with pytest.raises(ToolError, match="Invalid type for 'level'"):
-        await _call_tool(
-            server,
-            "word_content",
-            {
-                "action": "add_heading",
-                "params": {"filename": "doc.docx", "text": "Hi", "level": "one"},
-            },
-        )
+    await _call_tool_expect_validation_error(
+        server,
+        "word_content",
+        {
+            "action": "add_heading",
+            "params": {"filename": "doc.docx", "text": "Hi", "level": "one"},
+        },
+        "Invalid type for 'level'",
+    )
 
 
 @pytest.mark.asyncio
