@@ -33,6 +33,9 @@ uv run mypy src
 
 # 3. Automated test suite
 uv run pytest
+
+# 4. Automated test suite with CI coverage gate (line + branch >= 79%)
+uv run pytest --cov=word_mcp --cov-branch --cov-report=term-missing --cov-fail-under=79
 ```
 
 ---

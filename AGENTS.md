@@ -100,7 +100,8 @@ To guarantee consistency, cleanliness, and maintainability across the project:
 To preserve compute quotas and prevent unnecessary runner execution in GitHub Actions:
 
 1. **Exclusion of Non-executable Files (`paths-ignore`):**
-   - Workflows (`ci.yml`, `codeql.yml`) must ignore changes that exclusively touch documentation (`**.md`, `docs/**`, `skills/**`), licensing, or git metadata (`.gitignore`, `.gitattributes`).
+   - `ci.yml` ignores only files not covered by contract or hygiene tests (`examples/**`, `.gitignore`, `LICENSE`), ensuring documentation (`**.md`, `docs/**`), skills (`skills/**`), and `.gitattributes` changes run the full contract suite.
+   - `codeql.yml` ignores changes that exclusively touch documentation (`**.md`, `docs/**`, `skills/**`), examples (`examples/**`), licensing (`LICENSE`), or git metadata (`.gitignore`, `.gitattributes`).
 2. **Mandatory Use of `[skip ci]`:**
    - In commits that are strictly documentary, markdown-related, or metadata refinements that do not affect runtime Python code or tests, always include `[skip ci]` or `[ci skip]` in the commit message.
 3. **Automatic Cancellation of Stale Runs (`concurrency`):**

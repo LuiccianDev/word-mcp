@@ -4,22 +4,14 @@ on:
   push:
     branches: [ master, main ]
     paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'skills/**'
       - 'examples/**'
       - '.gitignore'
-      - '.gitattributes'
       - 'LICENSE'
   pull_request:
     branches: [ master, main ]
     paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'skills/**'
       - 'examples/**'
       - '.gitignore'
-      - '.gitattributes'
       - 'LICENSE'
   workflow_dispatch:
 
@@ -60,8 +52,19 @@ jobs:
       - name: Run type checker (mypy)
         run: uv run mypy src
 
-      - name: Run test suite (pytest)
-        run: uv run pytest
+      - name: Run test suite with coverage (pytest)
+        run: uv run pytest --cov=word_mcp --cov-branch --cov-report=term-missing --cov-fail-under=79
+
+      - name: Publish coverage summary
+        if: always()
+        run: |
+          if [ -f .coverage ]; then
+            {
+              echo "### Coverage Summary (Python ${{ matrix.python-version }})"
+              echo ""
+              uv run coverage report --format=markdown --show-missing --fail-under=0
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Build package
         run: uv build

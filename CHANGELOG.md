@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed Clark notation border replacement (`qn()`), duplicate `<w:shd>` removal, and unique bookmark `w:id` generation, updated `server.py` `instructions` for active `WORD_MCP_TOOLS` mode, and replaced `" | Pág. "` with `" | Page "`.
 
 ### Changed
+- Enabled CI contract and hygiene test execution on documentation (`**.md`, `docs/**`), `skills/**`, and `.gitattributes` changes by narrowing `.github/workflows/ci.yml` `paths-ignore` to `examples/**`, `.gitignore`, and `LICENSE`.
+- Added `pytest-cov` and `[tool.coverage.*]` configuration (branch coverage on `src/word_mcp`, `show_missing = true`, `fail_under = 79`) and enforced the 79% coverage gate with Markdown step summaries in `.github/workflows/ci.yml`.
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
 

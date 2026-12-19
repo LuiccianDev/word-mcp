@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
+
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +62,39 @@ def test_workspace_quality_gate_includes_scripts() -> None:
     assert "scripts/" in tasks["Ruff Format"]["args"]
 
 
-def test_ci_ignores_gitattributes_only_changes() -> None:
-    for workflow in ("ci.yml", "codeql.yml"):
-        body = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
-        assert ".gitattributes" in body
+def test_codeql_ignores_gitattributes_only_changes() -> None:
+    body = (ROOT / ".github" / "workflows" / "codeql.yml").read_text(encoding="utf-8")
+    assert ".gitattributes" in body
+
+
+def test_ci_runs_on_contract_and_hygiene_paths() -> None:
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
+    triggers = workflow.get("on", workflow.get(True))
+    expected_ignored = {"examples/**", ".gitignore", "LICENSE"}
+    must_not_ignore = {"**.md", "docs/**", "skills/**", ".gitattributes"}
+
+    for event in ("push", "pull_request"):
+        ignored = set(triggers[event]["paths-ignore"])
+        assert ignored == expected_ignored, (event, ignored)
+        assert ignored.isdisjoint(must_not_ignore), (event, ignored)
+
+
+def test_ci_and_pyproject_enforce_coverage_gate() -> None:
+    ci_body = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert (
+        "uv run pytest --cov=word_mcp --cov-branch "
+        "--cov-report=term-missing --cov-fail-under=79"
+    ) in ci_body
+    assert "GITHUB_STEP_SUMMARY" in ci_body
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dev_deps = pyproject["dependency-groups"]["dev"]
+    assert any(dep.startswith("pytest-cov") for dep in dev_deps)
+
+    coverage_cfg = pyproject["tool"]["coverage"]
+    assert coverage_cfg["run"]["branch"] is True
+    assert coverage_cfg["run"]["source"] == ["src/word_mcp"]
+    assert coverage_cfg["report"]["show_missing"] is True
+    assert coverage_cfg["report"]["fail_under"] == 79
