@@ -329,15 +329,15 @@ Texto después del salto de página.
         self.assertEqual(append_res["error_type"], "validation")
 
         with self.assertRaises(ValidationError):
-            await batch_tools.build_document.__wrapped__(filename=None)
+            batch_tools.build_document.__wrapped__(filename=None)
 
         with self.assertRaises(ValidationError):
-            await batch_tools.create_from_markdown.__wrapped__(
+            batch_tools.create_from_markdown.__wrapped__(
                 markdown_content="# Title", filename=None
             )
 
         with self.assertRaises(ValidationError):
-            await batch_tools.batch_add_content.__wrapped__(elements=[], filename=None)
+            batch_tools.batch_add_content.__wrapped__(elements=[], filename=None)
 
     def test_render_elements_batch_invalid_table_style_fails_fast(
         self,

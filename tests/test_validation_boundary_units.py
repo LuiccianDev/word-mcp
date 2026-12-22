@@ -281,7 +281,7 @@ def test_boundary_helpers_and_sync_tool_boundary(
         "filename": PathRule(PathAccess.DOCX_READ, aliases=("file_path",)),
     }
 
-    @tool_boundary(rules, operation="sync inspect")
+    @tool_boundary(rules, operation="sync inspect", offload_to_thread=False)
     def sync_tool(filename: str, fail_mode: str | None = None) -> dict[str, Any]:
         if fail_mode == "tool_error":
             raise ToolError("passthrough sync error")

@@ -413,14 +413,13 @@ class TestNarrowedHandlerWarnings:
         assert table.cell(0, 1).text == "B"
         assert any("Table Grid" in rec.getMessage() for rec in caplog.records)
 
-    def test_batch_table_invalid_style_logs_warning(
-        self, caplog: pytest.LogCaptureFixture
-    ):
+    def test_batch_table_invalid_style_raises_validation_error(self):
         from word_mcp.core.batch import render_element
+        from word_mcp.exception import ValidationError
 
         doc = Document()
-        with caplog.at_level(logging.WARNING, logger="word_mcp.core.batch"):
-            rendered = render_element(
+        with pytest.raises(ValidationError, match="NonExistentTableStyleXYZ"):
+            render_element(
                 doc,
                 {
                     "type": "table",
@@ -429,12 +428,7 @@ class TestNarrowedHandlerWarnings:
                     "style": "NonExistentTableStyleXYZ",
                 },
             )
-
-        assert rendered == "table"
-        assert len(doc.tables) == 1
-        assert any(
-            "NonExistentTableStyleXYZ" in rec.getMessage() for rec in caplog.records
-        )
+        assert len(doc.tables) == 0
 
 
 # Approved non-raising broad exception handlers that explicitly convert errors
@@ -444,6 +438,7 @@ _APPROVED_BROAD_HANDLERS: set[tuple[str, str]] = {
     ("server.py", "on_call_tool"),
     ("utils/path_redaction.py", "filter"),
     ("validation/document_validators.py", "_check_file_writeable"),
+    ("validation/document_validators.py", "_run_sync"),
     ("validation/document_validators.py", "_validate_docx_path"),
     ("validation/document_validators.py", "async_wrapper"),
     ("validation/document_validators.py", "sync_wrapper"),

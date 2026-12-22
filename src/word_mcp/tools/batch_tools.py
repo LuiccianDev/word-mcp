@@ -109,8 +109,8 @@ def build_document(
     normalized_elements = _normalize_elements(elements)
     normalized_margins = _normalize_margins(margins)
     validate_batch_elements(normalized_elements)
-    target = filename
-    with document_context(target, mode="write") as doc:
+    target = _require_filename(filename)
+    with document_context(target, mode="create") as doc:
         res = core_build_document(
             doc=doc,
             title=title,
@@ -165,8 +165,8 @@ def create_from_markdown(
 ) -> dict[str, Any]:
     """Create a styled Word document directly from Markdown text in a single pass."""
     normalized_margins = _normalize_margins(margins)
-    target = filename
-    with document_context(target, mode="write") as doc:
+    target = _require_filename(filename)
+    with document_context(target, mode="create") as doc:
         res = core_create_from_markdown(
             doc=doc,
             markdown_content=markdown_content,
@@ -209,7 +209,7 @@ def batch_add_content(
     """Append multiple content blocks (headings, paragraphs, tables, lists) to an existing document in one pass."""
     normalized_elements = _normalize_elements(elements)
     validate_batch_elements(normalized_elements)
-    target = filename
+    target = _require_filename(filename)
     with document_context(target, mode="write") as doc:
         counts, total, rendered_summary = render_elements_batch(
             doc, normalized_elements

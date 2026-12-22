@@ -103,13 +103,26 @@ def test_apply_table_style_shading_uses_oxml_element_and_replaces_existing(
 
     _forbid_table_cell(monkeypatch)
 
+    from word_mcp.exception import ValidationError
+
+    with pytest.raises(ValidationError, match="INVALID"):
+        apply_table_style(
+            table,
+            has_header_row=True,
+            border_style="single",
+            shading=[
+                ["#112233", "AABBCC", None],
+                ["INVALID", "#445566", "778899"],
+            ],
+        )
+
     ok_first = apply_table_style(
         table,
         has_header_row=True,
         border_style="single",
         shading=[
             ["#112233", "AABBCC", None],
-            ["INVALID", "#445566", "778899"],
+            [None, "#445566", "778899"],
         ],
     )
     assert ok_first is True

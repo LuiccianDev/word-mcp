@@ -227,7 +227,7 @@ def _build_param_help(annotation: Any, default: Any) -> dict[str, Any]:
 
     try:
         raw_schema = adapter.json_schema()
-    except Exception:
+    except (PydanticSchemaGenerationError, PydanticUserError, TypeError, ValueError):
         if field_desc:
             info["description"] = field_desc
         return info
