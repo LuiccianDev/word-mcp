@@ -19,13 +19,23 @@ def _assert_operation_error(
     assert isinstance(result["suggestion"], str) and result["suggestion"]
 
 
+def _assert_no_host_path_leak(
+    result: dict[str, object], *forbidden: Path | str
+) -> None:
+    serialized = f"{result.get('message', '')} {result.get('suggestion', '')} {result.get('details', '')}"
+    for item in forbidden:
+        assert str(item) not in serialized
+
+
 def test_validate_docx_path_missing_file_includes_hint(tmp_path: Path) -> None:
     missing = tmp_path / "missing.docx"
     result = _validate_docx_path(str(missing))
     assert result is not None
     _assert_operation_error(result, expected_type="file_not_found", recoverable=False)
-    assert "does not exist" in result["message"]
+    assert "does not exist" in str(result["message"])
+    assert "missing.docx" in str(result["message"])
     assert "create_document" in str(result["suggestion"])
+    _assert_no_host_path_leak(result, tmp_path)
 
 
 def test_validate_docx_path_wrong_extension_includes_hint(tmp_path: Path) -> None:
@@ -34,8 +44,10 @@ def test_validate_docx_path_wrong_extension_includes_hint(tmp_path: Path) -> Non
     result = _validate_docx_path(str(txt))
     assert result is not None
     _assert_operation_error(result, expected_type="validation", recoverable=False)
-    assert "not a .docx" in result["message"]
+    assert "not a .docx" in str(result["message"])
+    assert "notes.txt" in str(result["message"])
     assert ".docx" in str(result["suggestion"])
+    _assert_no_host_path_leak(result, tmp_path)
 
 
 def test_validate_docx_path_corrupt_file_includes_hint(tmp_path: Path) -> None:
@@ -46,7 +58,9 @@ def test_validate_docx_path_corrupt_file_includes_hint(tmp_path: Path) -> None:
     _assert_operation_error(
         result, expected_type="document_processing", recoverable=True
     )
-    assert "not a valid Word document" in result["message"]
+    assert "not a valid Word document" in str(result["message"])
+    assert "corrupt.docx" in str(result["message"])
+    _assert_no_host_path_leak(result, tmp_path)
 
 
 async def test_validate_docx_read_returns_hint_for_missing_file(
@@ -58,6 +72,8 @@ async def test_validate_docx_read_returns_hint_for_missing_file(
 
     result = await dummy(filename=str(tmp_path / "nope.docx"))
     _assert_operation_error(result, expected_type="file_not_found", recoverable=False)
+    assert "nope.docx" in str(result["message"])
+    _assert_no_host_path_leak(result, tmp_path)
 
 
 async def test_validate_file_write_returns_hint_on_unwriteable_target(
@@ -82,4 +98,42 @@ async def test_validate_file_write_returns_hint_on_unwriteable_target(
         dv._check_file_writeable = orig
 
     _assert_operation_error(result, expected_type="file_operation", recoverable=True)
-    assert "Permission denied" in result["message"]
+    assert "Permission denied" in str(result["message"])
+    assert "locked.docx" in str(result["message"])
+    _assert_no_host_path_leak(result, tmp_path)
+
+
+async def test_validator_preflight_redacts_oserror_and_parent_paths(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import patch
+
+    import word_mcp.validation.document_validators as dv
+
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    doc_path = sub / "locked_zip.docx"
+    doc_path.write_bytes(b"placeholder")
+
+    with patch(
+        "zipfile.ZipFile",
+        side_effect=PermissionError(f"[Errno 13] Permission denied: '{doc_path}'"),
+    ):
+        zip_err = _validate_docx_path(str(doc_path))
+    assert zip_err is not None
+    _assert_operation_error(zip_err, expected_type="file_operation", recoverable=True)
+    assert "sub/locked_zip.docx" in str(zip_err["message"])
+    _assert_no_host_path_leak(zip_err, tmp_path)
+
+    missing_parent_target = tmp_path / "no_such_dir" / "draft.docx"
+    ok, err_msg = dv._check_file_writeable(missing_parent_target)
+    assert ok is False
+    assert "does not exist" in err_msg
+    assert str(tmp_path) not in err_msg
+    assert "no_such_dir" in err_msg
+
+    with patch("os.access", return_value=False):
+        ok_unwriteable, err_unwriteable = dv._check_file_writeable(doc_path)
+    assert ok_unwriteable is False
+    assert "not writeable" in err_unwriteable
+    assert str(tmp_path) not in err_unwriteable

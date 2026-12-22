@@ -1800,3 +1800,226 @@ def test_create_document_copy_cleans_up_on_base_exception_and_file_operation_err
     assert "locked destination" in msg
     assert copied is None
     assert [p.name for p in tmp_path.iterdir()] == ["source.docx"]
+
+
+    for payload in (
+        read_res,
+        traversal_res,
+        copy_res,
+        merge_res,
+        pdf_res,
+        pic_res,
+        list_res,
+        batch_img_res,
+    ):
+        serialized = (
+            f"{payload['message']} {payload['suggestion']} {payload.get('details', '')}"
+        )
+        assert str(tmp_path) not in serialized
+        assert str(allowed_dir) not in serialized
+        assert str(outside_dir) not in serialized
+        assert "WORD_MCP_DIRS" in payload["suggestion"]
+        serialized = f"{res['message']} {res['suggestion']} {res.get('details', '')}"
+        assert str(tmp_path) not in serialized
+        assert "attacker.example" not in serialized
+        assert r"\pipe" not in serialized
+        assert r"C:\temp" not in serialized
+        assert "WORD_MCP_DIRS" in res["suggestion"]
+        serialized = f"{res['message']} {res['suggestion']} {res.get('details', '')}"
+        assert str(tmp_path) not in serialized
+    serialized = f"{res['message']} {res['suggestion']} {res.get('details', '')}"
+    assert str(tmp_path) not in serialized
+    assert "linked.protection" in res["message"]
+
+
+def test_path_redaction_windows_unc_and_posix_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from word_mcp.utils.path_redaction import redact_path, sanitize_text
+
+    allowed = tmp_path / "sandbox"
+    allowed.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed))
+
+    assert redact_path(allowed / "nested" / "report.docx") == "nested/report.docx"
+    assert redact_path(allowed) == "<sandbox>"
+    assert redact_path(tmp_path / "outside" / "secret.docx") == "secret.docx"
+    assert (
+        redact_path(r"C:\Users\alice\Private\secret.docx", allowed_dirs=[str(allowed)])
+        == "secret.docx"
+    )
+    assert (
+        redact_path(r"C:\Work\Docs\sub\memo.docx", allowed_dirs=[r"C:\Work\Docs"])
+        == "sub/memo.docx"
+    )
+    assert (
+        redact_path(r"\\server\share\folder\secret.docx", allowed_dirs=[str(allowed)])
+        == "secret.docx"
+    )
+    assert (
+        redact_path(r"\\.\pipe\word_mcp_probe", allowed_dirs=[str(allowed)])
+        == "word_mcp_probe"
+    )
+
+    raw_err = (
+        f"[Errno 13] Permission denied: '{allowed / '.report.tmp123.docx'}' "
+        f"-> '{tmp_path / 'outside' / 'secret.docx'}' and C:\\Users\\alice\\doc.docx"
+    )
+    cleaned = sanitize_text(raw_err, allowed_dirs=[str(allowed)])
+    assert str(tmp_path) not in cleaned
+    assert str(allowed) not in cleaned
+    assert r"C:\Users\alice" not in cleaned
+    assert "secret.docx" in cleaned
+    assert "doc.docx" in cleaned
+
+
+def test_server_instructions_and_debug_logs_omit_raw_word_mcp_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    from contextlib import redirect_stderr
+
+    dir_a = tmp_path / "vault_alpha"
+    dir_b = tmp_path / "vault_beta"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", f"{dir_a},{dir_b}")
+    monkeypatch.setenv("WORD_MCP_LOG_LEVEL", "DEBUG")
+
+    stderr_buf = io.StringIO()
+    with redirect_stderr(stderr_buf):
+        server = create_server()
+
+    instructions = server.instructions or ""
+    logs = stderr_buf.getvalue()
+
+    for forbidden in (
+        str(tmp_path),
+        str(dir_a),
+        str(dir_b),
+        "vault_alpha",
+        "vault_beta",
+    ):
+        assert forbidden not in instructions
+        assert forbidden not in logs
+    assert "2 configured WORD_MCP_DIRS directories" in instructions
+    assert "Configured WORD_MCP_DIRS count: 2" in logs
+
+
+def test_dev_mode_error_logs_redact_host_paths_in_messages_and_tracebacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    from contextlib import redirect_stderr
+
+    from word_mcp.exception.exception_tools import ExceptionTool
+    from word_mcp.utils.logging_config import configure_logging
+
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "private_outside"
+    allowed.mkdir()
+    outside.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed))
+    monkeypatch.setenv("WORD_MCP_DEV_MODE", "true")
+
+    secret_file = outside / "confidential.docx"
+    stderr_buf = io.StringIO()
+    with redirect_stderr(stderr_buf):
+        configure_logging()
+        try:
+            raise PermissionError(f"[Errno 13] Permission denied: '{secret_file}'")
+        except PermissionError as exc:
+            payload = ExceptionTool.handle_error(
+                exc,
+                filename=str(secret_file),
+                operation="save_document",
+                details={"path": str(secret_file)},
+            )
+
+    logs = stderr_buf.getvalue()
+    serialized = (
+        f"{payload['message']} {payload['suggestion']} {payload.get('details', '')}"
+    )
+
+    for forbidden in (str(tmp_path), str(allowed), str(outside), "private_outside"):
+        assert forbidden not in serialized
+        assert forbidden not in logs
+    assert "confidential.docx" in payload["message"]
+    assert payload["details"]["path"] == "confidential.docx"
+    assert "Traceback (most recent call last):" in logs
+    assert "PermissionError" in logs
+    assert "save_document" in logs
+    assert "confidential.docx" in logs
+
+
+def test_core_context_protection_and_pdf_errors_redact_host_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from word_mcp.core.document import core_convert_to_pdf
+    from word_mcp.core.protection import _read_protection_metadata
+    from word_mcp.exception import (
+        DocumentProcessingError,
+        ExceptionTool,
+        FileOperationError,
+    )
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    # 1. atomic_write_target missing parent & os.replace PermissionError
+    missing_target = tmp_path / "missing_parent" / "out.docx"
+    with pytest.raises(FileOperationError) as missing_exc:
+        with atomic_write_target(missing_target):
+            pass
+    assert str(tmp_path) not in str(missing_exc.value)
+    assert "missing_parent" in str(missing_exc.value)
+
+    locked_target = tmp_path / "locked.docx"
+    Document().save(locked_target)
+    with patch(
+        "os.replace",
+        side_effect=PermissionError(
+            f"[WinError 32] locked: '{tmp_path / '.locked.abc.docx'}' -> '{locked_target}'"
+        ),
+    ):
+        with pytest.raises(FileOperationError) as replace_exc:
+            with atomic_write_target(locked_target) as tmp_target:
+                tmp_target.write_bytes(b"data")
+    replace_payload = ExceptionTool.handle_error(
+        replace_exc.value, filename=str(locked_target)
+    )
+    assert str(tmp_path) not in replace_payload["message"]
+    assert "locked.docx" in replace_payload["message"]
+
+    # 2. document_context missing file & invalid docx
+    with pytest.raises(DocumentProcessingError) as ctx_missing:
+        with document_context(tmp_path / "absent.docx", mode="read"):
+            pass
+    assert str(tmp_path) not in str(ctx_missing.value)
+    assert "absent.docx" in str(ctx_missing.value)
+
+    # 3. protection.py oversized sidecar metadata
+    oversized_meta = tmp_path / "huge.protection"
+    oversized_meta.write_bytes(b"x" * (65 * 1024))
+    with pytest.raises(DocumentProcessingError) as meta_exc:
+        _read_protection_metadata(oversized_meta)
+    assert str(tmp_path) not in str(meta_exc.value)
+    assert "huge.protection" in str(meta_exc.value)
+
+    # 4. core_convert_to_pdf LibreOffice error redaction
+    pdf_src = tmp_path / "report.docx"
+    Document().save(pdf_src)
+    with (
+        patch("platform.system", return_value="Linux"),
+        patch(
+            "subprocess.run",
+            side_effect=FileNotFoundError(
+                f"libreoffice failed for '{pdf_src}' in '{tmp_path}'"
+            ),
+        ),
+        patch.dict("sys.modules", {"docx2pdf": None}),
+    ):
+        with pytest.raises(Exception) as pdf_exc:
+            core_convert_to_pdf(str(pdf_src))
+    pdf_payload = ExceptionTool.handle_error(pdf_exc.value, filename=str(pdf_src))
+    assert str(tmp_path) not in pdf_payload["message"]
+    assert "report.docx" in pdf_payload["message"]

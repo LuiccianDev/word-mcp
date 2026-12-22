@@ -24,6 +24,7 @@ from word_mcp.exception import (
     FileOperationError,
     ValidationError,
 )
+from word_mcp.utils.path_redaction import redact_path, sanitize_text
 
 
 @contextmanager
@@ -43,7 +44,7 @@ def atomic_write_target(target: str | Path, mode: int | None = None) -> Iterator
         parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise FileOperationError(
-            f"Cannot create parent directory '{parent}': {exc}",
+            f"Cannot create parent directory '{redact_path(parent)}': {sanitize_text(str(exc))}",
             suggestion=(
                 "Verify write permissions, ensure no ancestor path is an existing file, "
                 "and confirm the target directory is within WORD_MCP_DIRS."
@@ -71,7 +72,7 @@ def atomic_write_target(target: str | Path, mode: int | None = None) -> Iterator
             os.replace(tmp_path, target_path)
         except PermissionError as exc:
             raise FileOperationError(
-                f"Cannot replace target file '{target_path}': {exc}",
+                f"Cannot replace target file '{redact_path(target_path)}': {sanitize_text(str(exc))}",
                 suggestion="Close the document in Microsoft Word and verify write permissions.",
             ) from exc
     except BaseException:
@@ -94,7 +95,7 @@ def document_context(
     if mode not in ("read", "write"):
         raise ValidationError(f"Unsupported document_context mode: '{mode}'.")
     if not os.path.exists(target) and mode == "read":
-        raise DocumentProcessingError(f"Document not found: {target}")
+        raise DocumentProcessingError(f"Document not found: {redact_path(target)}")
 
     try:
         if os.path.exists(target):
@@ -112,7 +113,9 @@ def document_context(
                 doc.save(str(tmp_path))
 
     except PackageNotFoundError as exc:
-        raise DocumentProcessingError(f"Invalid Word document: {target}") from exc
+        raise DocumentProcessingError(
+            f"Invalid Word document: {redact_path(target)}"
+        ) from exc
     except (
         DocumentProcessingError,
         FileNotFoundError,
@@ -121,4 +124,6 @@ def document_context(
     ):
         raise
     except OSError as error:
-        raise FileOperationError(f"File system error: {error}") from error
+        raise FileOperationError(
+            f"File system error: {sanitize_text(str(error))}"
+        ) from error

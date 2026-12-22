@@ -11,6 +11,7 @@ from pathlib import Path
 
 from word_mcp.config import resolve_allowed_directories as _resolve_allowed_directories
 from word_mcp.exception.exception_core import SecurityError, ValidationError
+from word_mcp.utils.path_redaction import redact_path, sanitize_text
 
 
 _WIN_RESERVED_STEMS: frozenset[str] = frozenset(
@@ -36,11 +37,12 @@ def _unc_share_root(normalized_unc: str) -> tuple[str, str] | None:
 def _reject_unsafe_raw_path(raw: str, allowed_dirs: list[str], param_name: str) -> None:
     """Reject Win32 device prefixes, unauthorized UNC paths, and DOS device names."""
     normalized = raw.replace("\\", "/")
+    safe_label = redact_path(raw, allowed_dirs=allowed_dirs)
     if normalized.startswith(("//./", "//?/")):
         raise SecurityError(
-            f"Win32 device or extended namespace path '{raw}' is not permitted.",
+            f"Win32 device or extended namespace path '{safe_label}' is not permitted.",
             suggestion="Provide a standard path inside WORD_MCP_DIRS.",
-            details={"param": param_name, "path": raw},
+            details={"param": param_name, "path": safe_label},
         )
     if normalized.startswith("//"):
         target_share = _unc_share_root(normalized)
@@ -52,11 +54,11 @@ def _reject_unsafe_raw_path(raw: str, allowed_dirs: list[str], param_name: str) 
         }
         if target_share is None or target_share not in allowed_shares:
             raise SecurityError(
-                f"UNC network path '{raw}' is not in allowed directories: {', '.join(allowed_dirs)}",
+                f"UNC network path '{safe_label}' is outside configured WORD_MCP_DIRS.",
                 suggestion=(
                     "Move the target into an allowed local directory in WORD_MCP_DIRS."
                 ),
-                details={"param": param_name, "path": raw},
+                details={"param": param_name, "path": safe_label},
             )
 
     check_target = normalized
@@ -76,7 +78,7 @@ def _reject_unsafe_raw_path(raw: str, allowed_dirs: list[str], param_name: str) 
                 suggestion=(
                     "Use a normal filename that does not match a reserved Windows device name."
                 ),
-                details={"param": param_name, "path": raw},
+                details={"param": param_name, "path": safe_label},
             )
 
 
@@ -124,11 +126,12 @@ def resolve_sandboxed_path(
         )
 
     allowed_dirs = get_allowed_directories()
+    safe_label = redact_path(raw, allowed_dirs=allowed_dirs)
     if not allowed_dirs:
         raise SecurityError(
             "No allowed directories are configured in WORD_MCP_DIRS.",
             suggestion="Configure WORD_MCP_DIRS with one or more allowed directories.",
-            details={"param": param_name, "path": raw},
+            details={"param": param_name, "path": safe_label},
         )
 
     _reject_unsafe_raw_path(raw, allowed_dirs, param_name)
@@ -140,9 +143,9 @@ def resolve_sandboxed_path(
         resolved = candidate.resolve()
     except (OSError, RuntimeError, ValueError) as exc:
         raise ValidationError(
-            f"Invalid path for '{param_name}': {exc}",
+            f"Invalid path for '{param_name}': {sanitize_text(str(exc), allowed_dirs=allowed_dirs)}",
             suggestion=f"Provide a valid path for '{param_name}'.",
-            details={"param": param_name, "path": raw},
+            details={"param": param_name, "path": safe_label},
         ) from exc
 
     for allowed_dir in allowed_dirs:
@@ -154,12 +157,12 @@ def resolve_sandboxed_path(
             continue
 
     raise SecurityError(
-        f"Path '{raw}' is not in allowed directories: {', '.join(allowed_dirs)}",
+        f"Path '{safe_label}' is outside configured WORD_MCP_DIRS.",
         suggestion=(
             "Move the target into an allowed directory or configure "
             "WORD_MCP_DIRS to include its directory."
         ),
-        details={"param": param_name, "path": raw},
+        details={"param": param_name, "path": safe_label},
     )
 
 

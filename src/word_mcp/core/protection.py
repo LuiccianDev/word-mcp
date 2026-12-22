@@ -21,6 +21,7 @@ from word_mcp.exception import (
     SecurityError,
     ValidationError,
 )
+from word_mcp.utils.path_redaction import redact_path, sanitize_text
 from word_mcp.utils.security import resolve_sandboxed_path
 from word_mcp.validation.document_validators import (
     MAX_UNCOMPRESSED_BYTES,
@@ -106,7 +107,7 @@ def _resolve_metadata_path(doc_path: str) -> Path:
     unresolved_leaf = resolved_parent / raw_path_obj.name
     if unresolved_leaf.is_symlink():
         raise SecurityError(
-            f"Protection metadata path '{raw_meta}' must not be a symlink.",
+            f"Protection metadata path '{redact_path(raw_meta)}' must not be a symlink.",
             suggestion="Remove the symlinked .protection file and re-apply protection.",
         )
     return resolve_sandboxed_path(unresolved_leaf, param_name="metadata_path")
@@ -114,14 +115,15 @@ def _resolve_metadata_path(doc_path: str) -> Path:
 
 def _read_protection_metadata(metadata_path: Path) -> dict[str, Any]:
     """Read and size-bound a .protection JSON sidecar safely."""
+    meta_label = redact_path(metadata_path)
     if metadata_path.is_symlink():
         raise SecurityError(
-            f"Protection metadata path '{metadata_path}' must not be a symlink.",
+            f"Protection metadata path '{meta_label}' must not be a symlink.",
             suggestion="Remove the symlinked .protection file and re-apply protection.",
         )
     if metadata_path.stat().st_size > MAX_METADATA_BYTES:
         raise DocumentProcessingError(
-            f"Protection metadata '{metadata_path}' exceeds maximum allowed size."
+            f"Protection metadata '{meta_label}' exceeds maximum allowed size."
         )
     with open(metadata_path, encoding="utf-8") as f:
         data = json.load(f)
@@ -215,9 +217,13 @@ def _encrypt_docx_file(
     ):
         raise
     except OSError as exc:
-        raise FileOperationError(f"Failed to encrypt document: {exc}") from exc
+        raise FileOperationError(
+            f"Failed to encrypt document: {sanitize_text(str(exc))}"
+        ) from exc
     except Exception as exc:
-        raise DocumentProcessingError(f"Failed to encrypt document: {exc}") from exc
+        raise DocumentProcessingError(
+            f"Failed to encrypt document: {sanitize_text(str(exc))}"
+        ) from exc
 
 
 def core_add_protection_info(
@@ -295,7 +301,7 @@ def core_protect_document(filename: str, password: str) -> dict[str, Any]:
     except OSError as e:
         _restore_docx_bytes(filename, original_bytes)
         raise FileOperationError(
-            f"Failed to remove stale protection metadata: {e}"
+            f"Failed to remove stale protection metadata: {sanitize_text(str(e))}"
         ) from e
     except BaseException:
         _restore_docx_bytes(filename, original_bytes)
@@ -332,9 +338,13 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
     except (DocumentProcessingError, FileOperationError, ValidationError):
         raise
     except OSError as e:
-        raise FileOperationError(f"Failed to decrypt document: {e}") from e
+        raise FileOperationError(
+            f"Failed to decrypt document: {sanitize_text(str(e))}"
+        ) from e
     except Exception as e:
-        raise DocumentProcessingError(f"Failed to decrypt document: {e}") from e
+        raise DocumentProcessingError(
+            f"Failed to decrypt document: {sanitize_text(str(e))}"
+        ) from e
 
 
 def core_verify_document_protection(
@@ -376,11 +386,11 @@ def core_verify_document_protection(
                     return True, "Document is protected with password protection"
         except msoffcrypto.exceptions.FileFormatError as exc:
             raise DocumentProcessingError(
-                f"File '{doc_path}' is not a valid Word document (.docx)."
+                f"File '{redact_path(doc_path)}' is not a valid Word document (.docx)."
             ) from exc
         except OSError as exc:
             raise FileOperationError(
-                f"Cannot read document '{doc_path}': {exc}"
+                f"Cannot read document '{redact_path(doc_path)}': {sanitize_text(str(exc))}"
             ) from exc
         return False, "Document is not protected"
 
@@ -403,7 +413,7 @@ def core_verify_document_protection(
     except SecurityError:
         raise
     except (OSError, json.JSONDecodeError, DocumentProcessingError) as e:
-        return False, f"Error verifying protection: {str(e)}"
+        return False, f"Error verifying protection: {sanitize_text(str(e))}"
 
 
 def core_is_section_editable(doc_path: str, section_name: str) -> bool:
@@ -524,7 +534,7 @@ def core_verify_signature(doc_path: str) -> tuple[bool, str]:
         DocumentProcessingError,
         FileOperationError,
     ) as e:
-        return False, f"Error verifying signature: {str(e)}"
+        return False, f"Error verifying signature: {sanitize_text(str(e))}"
 
 
 def remove_protection_info(
@@ -534,7 +544,7 @@ def remove_protection_info(
     try:
         metadata_path = _resolve_metadata_path(filename)
     except (SecurityError, ValidationError) as exc:
-        return False, f"Error removing protection: {exc}"
+        return False, f"Error removing protection: {sanitize_text(str(exc))}"
 
     if not metadata_path.exists():
         return False, "Document is not protected"
@@ -561,7 +571,7 @@ def remove_protection_info(
                 DocumentProcessingError,
                 FileOperationError,
             ) as exc:
-                return False, f"Failed to decrypt document: {exc}"
+                return False, f"Failed to decrypt document: {sanitize_text(str(exc))}"
 
         try:
             os.remove(metadata_path)
@@ -571,4 +581,4 @@ def remove_protection_info(
             raise
         return True, "Protection removed successfully"
     except Exception as exc:
-        return False, f"Error removing protection: {exc}"
+        return False, f"Error removing protection: {sanitize_text(str(exc))}"

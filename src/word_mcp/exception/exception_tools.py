@@ -14,6 +14,7 @@ from docx.image.exceptions import UnrecognizedImageError
 from docx.opc.exceptions import PackageNotFoundError
 
 from ..models.response_models import OperationError
+from ..utils.path_redaction import redact_details, redact_path, sanitize_text
 from .exception_core import (
     ConfigurationError,
     DocumentProcessingError,
@@ -106,6 +107,7 @@ class ExceptionTool:
             Dictionary with error_type, recoverable, and message.
         """
         exc_type = type(exception)
+        sanitized_message = sanitize_text(str(exception))
 
         for exc_class, info in ExceptionTool.EXCEPTION_MAPPING.items():
             if issubclass(exc_type, exc_class):
@@ -113,13 +115,13 @@ class ExceptionTool:
                 return {
                     "error_type": info["error_type"],
                     "recoverable": info["recoverable"],
-                    "message": message,
+                    "message": sanitized_message or info.get("default_message", ""),
                 }
 
         return {
             "error_type": "unknown",
             "recoverable": True,
-            "message": str(exception),
+            "message": sanitized_message,
         }
 
     @staticmethod
@@ -154,13 +156,20 @@ class ExceptionTool:
         if details:
             merged_details.update(details)
 
+        sanitized_suggestion = (
+            sanitize_text(effective_suggestion)
+            if effective_suggestion is not None
+            else None
+        )
+        redacted_details = redact_details(merged_details) if merged_details else None
+
         return OperationError(
             status="error",
             error_type=error_info["error_type"],
             message=error_info["message"],
-            suggestion=effective_suggestion,
+            suggestion=sanitized_suggestion,
             recoverable=error_info["recoverable"],
-            details=merged_details or None,
+            details=redacted_details,
         )
 
     @staticmethod
@@ -178,7 +187,9 @@ class ExceptionTool:
 
         context: list[str] = []
         if filename:
-            context.append(f"File: {filename}")
+            safe_filename = redact_path(filename)
+            if safe_filename:
+                context.append(f"File: {safe_filename}")
         if operation:
             context.append(f"Operation: {operation}")
 

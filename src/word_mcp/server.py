@@ -34,7 +34,8 @@ def create_server() -> FastMCP:
     tool_mode = config.tool_mode
     dev_mode = config.dev_mode
     allowed_dirs = list(config.allowed_dirs)
-    dirs_list = "\n".join([f"- `{d}`" for d in allowed_dirs])
+    dir_count = len(allowed_dirs)
+    dir_noun = "directory" if dir_count == 1 else "directories"
 
     if tool_mode == "compound":
         tool_naming_section = (
@@ -72,10 +73,10 @@ def create_server() -> FastMCP:
         instructions=(
             "Word MCP Server (.docx manipulation over local stdio).\n"
             f"- {tool_naming_section}\n"
-            "- Security: strictly restricted to these allowed directories "
-            "(relative paths resolve against the first directory in `WORD_MCP_DIRS`; "
-            "`~` expands to the user's home directory):\n"
-            f"{dirs_list}\n"
+            f"- Security: strictly restricted to {dir_count} configured "
+            f"WORD_MCP_DIRS {dir_noun} (relative paths resolve against the first "
+            "directory in `WORD_MCP_DIRS`; `~` expands to the user's home directory; "
+            "use `list_available_documents` to discover accessible files).\n"
             "- Protection uses `msoffcrypto` encryption; signature markers store a "
             "SHA-256 integrity hash (not a cryptographic signature). "
             "Footnote-to-endnote conversion is one-way."
@@ -86,7 +87,7 @@ def create_server() -> FastMCP:
 
     register_all_tools(mcp, tool_mode=tool_mode)
     logger.info("Starting Word MCP Server v%s (dev_mode=%s)", __version__, dev_mode)
-    logger.debug("Allowed directories: %s", allowed_dirs)
+    logger.debug("Configured WORD_MCP_DIRS count: %d", dir_count)
 
     return mcp
 

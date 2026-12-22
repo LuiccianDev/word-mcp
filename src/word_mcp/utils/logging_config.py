@@ -14,6 +14,8 @@ from word_mcp.config import (
 
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
+from word_mcp.utils.path_redaction import PathRedactionFilter
+
 
 class _WordMcpStderrHandler(logging.StreamHandler[TextIO]):
     """Managed stderr StreamHandler owned by word_mcp logging configuration."""
@@ -34,8 +36,10 @@ def configure_logging(log_level: str | None = None) -> logging.Logger:
     """Configure word_mcp and root loggers to write exclusively to sys.stderr."""
     level = resolve_log_level(log_level)
     formatter = logging.Formatter(_LOG_FORMAT)
+    redaction_filter = PathRedactionFilter()
 
     app_handler = _WordMcpStderrHandler(sys.stderr)
+    app_handler.addFilter(redaction_filter)
     app_handler.setFormatter(formatter)
     app_logger = logging.getLogger("word_mcp")
     app_logger.handlers.clear()
@@ -53,6 +57,7 @@ def configure_logging(log_level: str | None = None) -> logging.Logger:
             existing.setStream(sys.stderr)
 
     root_handler = _WordMcpStderrHandler(sys.stderr)
+    root_handler.addFilter(redaction_filter)
     root_handler.setFormatter(formatter)
     root_logger.addHandler(root_handler)
     root_logger.setLevel(level)
