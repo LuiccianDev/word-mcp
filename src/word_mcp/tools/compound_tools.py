@@ -24,6 +24,7 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import TypeAdapter, ValidationError as PydanticValidationError
 
+from word_mcp.exception.exception_core import ValidationError as WordValidationError
 from word_mcp.tools import (
     batch_tools,
     content_tools,
@@ -33,10 +34,14 @@ from word_mcp.tools import (
     property_tools,
     protection_tools,
 )
+from word_mcp.validation.document_validators import (
+    DEFAULT_PATH_ALIASES,
+    normalize_param_aliases,
+)
 
 
 _ToolFn = Callable[..., Awaitable[dict[str, Any]]]
-_PARAM_ALIASES: dict[str, str] = {"file_path": "filename"}
+_PARAM_ALIASES: dict[str, str] = dict(DEFAULT_PATH_ALIASES)
 _TYPE_ADAPTER_CACHE: dict[Any, TypeAdapter[Any]] = {}
 
 
@@ -158,27 +163,28 @@ class ActionSpec:
             "optional": dict(self.optional),
         }
 
-    def bind_and_validate(
-        self, group: str, raw_params: dict[str, Any] | None
+    def _normalize_aliases(
+        self, where: str, raw_params: dict[str, Any], valid_names: set[str]
     ) -> dict[str, Any]:
-        """Normalize aliases, reject unknown/missing params, and validate/coerce types."""
-        where = f"{group} action '{self.name}'"
-        params = dict(raw_params or {})
-        valid_list = [p.name for p in self.parameters]
-        valid_names = set(valid_list)
+        """Rewrite known parameter aliases onto canonical names and reject conflicts."""
+        try:
+            return normalize_param_aliases(
+                raw_params,
+                _PARAM_ALIASES,
+                valid_names=valid_names,
+                allow_equal=False,
+            )
+        except WordValidationError as exc:
+            raise ToolError(f"{where}: {exc}") from exc
 
-        for alias, canonical in _PARAM_ALIASES.items():
-            if (
-                alias in params
-                and canonical in valid_names
-                and alias not in valid_names
-            ):
-                if canonical in params:
-                    raise ToolError(
-                        f"{where}: provide either '{canonical}' or '{alias}', not both."
-                    )
-                params[canonical] = params.pop(alias)
-
+    def _validate_param_keys(
+        self,
+        where: str,
+        params: dict[str, Any],
+        valid_list: list[str],
+        valid_names: set[str],
+    ) -> None:
+        """Reject unknown parameters and missing required parameters."""
         unknown = sorted(set(params) - valid_names)
         if unknown:
             hints = "".join(_format_suggestion(key, valid_list) for key in unknown)
@@ -200,31 +206,43 @@ class ActionSpec:
                     f"Required parameters: {req_str}. Optional parameters: {opt_str}."
                 )
 
-        kwargs: dict[str, Any] = {}
-        for param in self.parameters:
-            if param.name not in params:
-                continue
-            value = params[param.name]
-            ann = self.hints.get(param.name, param.annotation)
-            if _has_disallowed_bool(ann, value):
-                expected = _format_type_name(ann)
-                raise ToolError(
-                    f"{where}: Invalid type for '{param.name}': "
-                    f"expected {expected}, got bool"
-                )
-            adapter = _get_type_adapter(ann)
-            if adapter is not None:
-                try:
-                    value = adapter.validate_python(value)
-                except PydanticValidationError as exc:
-                    expected = _format_type_name(ann)
-                    raise ToolError(
-                        f"{where}: Invalid type for '{param.name}': "
-                        f"expected {expected}, got {type(value).__name__}"
-                    ) from exc
-            kwargs[param.name] = value
+    def _coerce_param_value(
+        self, where: str, param: inspect.Parameter, value: Any
+    ) -> Any:
+        """Validate bool-to-numeric guards and coerce a parameter value with Pydantic."""
+        ann = self.hints.get(param.name, param.annotation)
+        if _has_disallowed_bool(ann, value):
+            expected = _format_type_name(ann)
+            raise ToolError(
+                f"{where}: Invalid type for '{param.name}': "
+                f"expected {expected}, got bool"
+            )
+        adapter = _get_type_adapter(ann)
+        if adapter is None:
+            return value
+        try:
+            return adapter.validate_python(value)
+        except PydanticValidationError as exc:
+            expected = _format_type_name(ann)
+            raise ToolError(
+                f"{where}: Invalid type for '{param.name}': "
+                f"expected {expected}, got {type(value).__name__}"
+            ) from exc
 
-        return kwargs
+    def bind_and_validate(
+        self, group: str, raw_params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Normalize aliases, reject unknown/missing params, and validate/coerce types."""
+        where = f"{group} action '{self.name}'"
+        valid_list = [p.name for p in self.parameters]
+        valid_names = set(valid_list)
+        params = self._normalize_aliases(where, raw_params or {}, valid_names)
+        self._validate_param_keys(where, params, valid_list, valid_names)
+        return {
+            param.name: self._coerce_param_value(where, param, params[param.name])
+            for param in self.parameters
+            if param.name in params
+        }
 
 
 @dataclass(frozen=True)

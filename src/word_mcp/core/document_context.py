@@ -41,7 +41,8 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
         raise FileOperationError(
             f"Cannot create parent directory '{parent}': {exc}",
             suggestion=(
-                "Verify write permissions and ensure no ancestor path is an existing file."
+                "Verify write permissions, ensure no ancestor path is an existing file, "
+                "and confirm the target directory is within WORD_MCP_DIRS."
             ),
         ) from exc
 
