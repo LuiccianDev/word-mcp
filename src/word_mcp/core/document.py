@@ -6,6 +6,7 @@ including creation, copying, merging, and conversion.
 """
 
 import contextlib
+import ntpath
 import os
 import platform
 import re
@@ -43,6 +44,53 @@ MAX_FIND_TEXT_MATCHES = 100
 FIND_TEXT_CONTEXT_BEFORE = 40
 FIND_TEXT_CONTEXT_AFTER = 60
 MAX_READ_RANGE_CHARS = 50_000
+PDF_CONVERSION_TIMEOUT_SECONDS = 60
+
+_MACOS_WORD_APPLESCRIPT = """\
+on run argv
+    set inputPath to POSIX file (item 1 of argv)
+    set outputPath to (POSIX file (item 2 of argv)) as text
+    tell application "Microsoft Word"
+        open inputPath
+        set activeDoc to active document
+        try
+            save as activeDoc file name outputPath file format format PDF
+        on error errMsg number errNum
+            try
+                close activeDoc saving no
+            end try
+            error errMsg number errNum
+        end try
+        close activeDoc saving no
+    end tell
+end run
+"""
+
+_WINDOWS_WORD_POWERSHELL_SCRIPT = """\
+$ErrorActionPreference = 'Stop'
+$inputPath = $env:WORD_MCP_PDF_INPUT
+$outputPath = $env:WORD_MCP_PDF_OUTPUT
+$word = $null
+$doc = $null
+try {
+    $word = New-Object -ComObject Word.Application
+    $word.Visible = $false
+    $word.DisplayAlerts = 0
+    $doc = $word.Documents.Open($inputPath, $false, $true)
+    $doc.SaveAs([ref]$outputPath, [ref]17)
+} finally {
+    if ($null -ne $doc) {
+        try { $doc.Close($false) } catch {}
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc)
+    }
+    if ($null -ne $word) {
+        try { $word.Quit($false) } catch {}
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word)
+    }
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+}
+"""
 
 
 def core_create_document(
@@ -184,8 +232,217 @@ def core_merge_documents(
     return target_filename
 
 
+def _libreoffice_candidates(system: str) -> list[str]:
+    """Return ordered LibreOffice executable candidates for the given OS."""
+    if system == "Linux":
+        candidates = ["libreoffice", "soffice"]
+    elif system == "Darwin":
+        candidates = [
+            "soffice",
+            "libreoffice",
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+        ]
+    elif system == "Windows":
+        program_files = os.environ.get("PROGRAMFILES") or r"C:\Program Files"
+        program_files_x86 = (
+            os.environ.get("PROGRAMFILES(X86)") or r"C:\Program Files (x86)"
+        )
+        candidates = [
+            "soffice",
+            "soffice.exe",
+            "libreoffice",
+            ntpath.join(program_files, "LibreOffice", "program", "soffice.exe"),
+            ntpath.join(program_files_x86, "LibreOffice", "program", "soffice.exe"),
+        ]
+    else:
+        return []
+    return list(dict.fromkeys(candidates))
+
+
+def _format_subprocess_error(exc: Exception) -> str:
+    """Return a concise, single-line summary of a subprocess exception."""
+    if isinstance(exc, subprocess.CalledProcessError):
+        output = (exc.stderr or exc.stdout or "").strip()
+        if output:
+            return f"exit code {exc.returncode}: {output[:500]}"
+        return f"exit code {exc.returncode}"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"timed out after {exc.timeout}s"
+    return str(exc)
+
+
+def _is_missing_word_error(system: str, exc: Exception) -> bool:
+    """Heuristically detect whether a native bridge error indicates Word is absent."""
+    if isinstance(exc, FileNotFoundError):
+        return True
+    if not isinstance(exc, subprocess.CalledProcessError):
+        return False
+    combined = f"{exc.stderr or ''}\n{exc.stdout or ''}".lower()
+    if system == "Darwin":
+        return any(
+            marker in combined
+            for marker in (
+                'can\'t get application "microsoft word"',
+                "unable to find application",
+                "(-1728)",
+                "(-2700)",
+                "application isn't running",
+            )
+        )
+    if system == "Windows":
+        return any(
+            marker in combined
+            for marker in (
+                "0x80040154",
+                "regdb_e_classnotreg",
+                "retrieving the com class factory",
+                "cannot load com type word.application",
+                "class not registered",
+            )
+        )
+    return False
+
+
+def _convert_with_libreoffice(
+    filename: str,
+    output_filename: str,
+    output_dir: str,
+    system: str,
+) -> tuple[bool, bool, Exception | None]:
+    """Attempt PDF conversion using LibreOffice headless with atomic staging.
+
+    Returns:
+        Tuple of ``(succeeded, binary_found, last_error)``.
+    """
+    binary_found = False
+    last_error: Exception | None = None
+
+    for cmd_name in _libreoffice_candidates(system):
+        try:
+            with tempfile.TemporaryDirectory(
+                dir=output_dir, prefix=".word_mcp_pdf_"
+            ) as staging_dir:
+                cmd = [
+                    cmd_name,
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    staging_dir,
+                    filename,
+                ]
+                subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=PDF_CONVERSION_TIMEOUT_SECONDS,
+                    check=True,
+                    shell=False,
+                )
+
+                base_name = os.path.basename(filename)
+                pdf_base_name = os.path.splitext(base_name)[0] + ".pdf"
+                staged_pdf = os.path.join(staging_dir, pdf_base_name)
+
+                if not os.path.isfile(staged_pdf):
+                    raise subprocess.SubprocessError(
+                        "LibreOffice exited cleanly without producing a PDF output file."
+                    )
+
+                os.replace(staged_pdf, output_filename)
+            return True, True, None
+        except FileNotFoundError as exc:
+            last_error = exc
+            continue
+        except subprocess.SubprocessError as exc:
+            binary_found = True
+            last_error = exc
+            continue
+
+    return False, binary_found, last_error
+
+
+def _convert_with_macos_word(
+    filename: str,
+    output_filename: str,
+    output_dir: str,
+) -> None:
+    """Convert a Word document to PDF on macOS via an isolated osascript subprocess."""
+    with tempfile.TemporaryDirectory(
+        dir=output_dir, prefix=".word_mcp_pdf_"
+    ) as staging_dir:
+        staged_pdf = os.path.join(staging_dir, "output.pdf")
+        cmd = [
+            "osascript",
+            "-e",
+            _MACOS_WORD_APPLESCRIPT,
+            "--",
+            filename,
+            staged_pdf,
+        ]
+        subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=PDF_CONVERSION_TIMEOUT_SECONDS,
+            check=True,
+            shell=False,
+        )
+        if not os.path.isfile(staged_pdf):
+            raise subprocess.SubprocessError(
+                "Microsoft Word exited cleanly without producing a PDF output file."
+            )
+        os.replace(staged_pdf, output_filename)
+
+
+def _convert_with_windows_word(
+    filename: str,
+    output_filename: str,
+    output_dir: str,
+) -> None:
+    """Convert a Word document to PDF on Windows via an isolated PowerShell COM subprocess."""
+    last_error: Exception | None = None
+    for shell_bin in ("powershell", "pwsh"):
+        try:
+            with tempfile.TemporaryDirectory(
+                dir=output_dir, prefix=".word_mcp_pdf_"
+            ) as staging_dir:
+                staged_pdf = os.path.join(staging_dir, "output.pdf")
+                env = os.environ.copy()
+                env["WORD_MCP_PDF_INPUT"] = filename
+                env["WORD_MCP_PDF_OUTPUT"] = staged_pdf
+                cmd = [
+                    shell_bin,
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    _WINDOWS_WORD_POWERSHELL_SCRIPT,
+                ]
+                subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=PDF_CONVERSION_TIMEOUT_SECONDS,
+                    check=True,
+                    shell=False,
+                    env=env,
+                )
+                if not os.path.isfile(staged_pdf):
+                    raise subprocess.SubprocessError(
+                        "Microsoft Word exited cleanly without producing a PDF output file."
+                    )
+                os.replace(staged_pdf, output_filename)
+            return
+        except FileNotFoundError as exc:
+            last_error = exc
+            continue
+
+    if last_error is not None:
+        raise last_error
+
+
 def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> str:
-    """Convert a Word document to PDF format."""
+    """Convert a Word document to PDF using LibreOffice headless or isolated native bridges."""
     filename = os.path.abspath(filename)
     if not output_filename:
         base_name, _ = os.path.splitext(filename)
@@ -198,130 +455,59 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
 
     output_dir = os.path.dirname(output_filename) or os.path.abspath(".")
     system = platform.system()
-
-    if system == "Windows":
-        try:
-            from docx2pdf import convert
-        except ImportError as exc:
-            raise ConfigurationError(
-                "docx2pdf is required for PDF conversion on Windows.",
-                suggestion="Install docx2pdf and ensure Microsoft Word is available.",
-            ) from exc
-
-        missing_dirs: list[Path] = []
-        cursor = Path(output_dir)
-        while not cursor.exists() and cursor != cursor.parent:
-            missing_dirs.append(cursor)
-            cursor = cursor.parent
-
-        try:
-            os.makedirs(output_dir, exist_ok=True)
-            convert(filename, output_filename)
-            return output_filename
-        except FileOperationError:
-            for created_dir in missing_dirs:
-                with contextlib.suppress(OSError):
-                    created_dir.rmdir()
-            raise
-        except Exception as exc:
-            for created_dir in missing_dirs:
-                with contextlib.suppress(OSError):
-                    created_dir.rmdir()
-            raise DocumentProcessingError(
-                f"PDF conversion failed: {exc}",
-                suggestion="Verify Microsoft Word is available and the document is not locked.",
-            ) from exc
-
-    if system in ["Linux", "Darwin"]:
-        lo_commands = (
-            ["libreoffice", "soffice"]
-            if system == "Linux"
-            else ["soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice"]
+    if system not in {"Linux", "Darwin", "Windows"}:
+        raise ConfigurationError(
+            f"Unsupported platform for PDF conversion: {system}",
+            suggestion="Run PDF conversion on Linux, macOS, or Windows.",
         )
 
-        last_error: Exception | None = None
-        for cmd_name in lo_commands:
-            resolved_cmd = shutil.which(cmd_name)
-            if resolved_cmd is None:
-                last_error = FileNotFoundError(
-                    f"LibreOffice executable '{cmd_name}' was not found."
-                )
-                continue
-            executable = (
-                resolved_cmd
-                if resolved_cmd.startswith("/")
-                else os.path.abspath(resolved_cmd)
-            )
-            try:
-                with tempfile.TemporaryDirectory(
-                    prefix=".word_mcp_pdf_"
-                ) as staging_dir:
-                    cmd = [
-                        executable,
-                        "--headless",
-                        "--convert-to",
-                        "pdf",
-                        "--outdir",
-                        staging_dir,
-                        filename,
-                    ]
-                    subprocess.run(  # noqa: S603 - executable resolved via shutil.which with shell=False
-                        cmd,
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
-                        check=True,
-                        shell=False,
-                    )
-
-                    base_name = os.path.basename(filename)
-                    pdf_base_name = os.path.splitext(base_name)[0] + ".pdf"
-                    staged_pdf = os.path.join(staging_dir, pdf_base_name)
-
-                    if not os.path.isfile(staged_pdf):
-                        raise subprocess.SubprocessError(
-                            "LibreOffice exited cleanly without producing a PDF output file."
-                        )
-
-                    with atomic_write_target(output_filename) as tmp_path:
-                        shutil.copy2(staged_pdf, str(tmp_path))
-                return output_filename
-            except (subprocess.SubprocessError, FileNotFoundError) as exc:
-                last_error = exc
-                continue
-
-        try:
-            from docx2pdf import convert
-        except ImportError as exc:
-            raise ConfigurationError(
-                f"PDF conversion requires LibreOffice or docx2pdf ({last_error}).",
-                suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
-            ) from exc
-
-        try:
-            with tempfile.TemporaryDirectory(prefix=".word_mcp_pdf_") as staging_dir:
-                staged_pdf = os.path.join(staging_dir, "output.pdf")
-                convert(filename, staged_pdf)
-                if not os.path.isfile(staged_pdf):
-                    raise DocumentProcessingError(
-                        "docx2pdf exited cleanly without producing a PDF output file.",
-                        suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
-                    )
-                with atomic_write_target(output_filename) as tmp_path:
-                    shutil.copy2(staged_pdf, str(tmp_path))
-            return output_filename
-        except (DocumentProcessingError, FileOperationError):
-            raise
-        except Exception as exc:
-            raise DocumentProcessingError(
-                f"PDF conversion failed. LibreOffice error: {last_error}. Fallback error: {exc}",
-                suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
-            ) from exc
-
-    raise ConfigurationError(
-        f"Unsupported platform for PDF conversion: {system}",
-        suggestion="Run PDF conversion on Windows, macOS, or Linux.",
+    lo_ok, lo_found, lo_error = _convert_with_libreoffice(
+        filename, output_filename, output_dir, system
     )
+    if lo_ok:
+        return output_filename
+
+    if system == "Linux":
+        if not lo_found:
+            raise ConfigurationError(
+                "LibreOffice is required for PDF conversion on Linux.",
+                suggestion=(
+                    "Install LibreOffice (for example, `sudo apt install libreoffice` "
+                    "or `sudo dnf install libreoffice`) and ensure `libreoffice` or "
+                    "`soffice` is available on PATH."
+                ),
+            ) from lo_error
+        raise DocumentProcessingError(
+            f"PDF conversion with LibreOffice failed: {_format_subprocess_error(lo_error) if lo_error else 'unknown error'}",
+            suggestion="Verify the source document is valid and LibreOffice can run headless.",
+        ) from lo_error
+
+    try:
+        if system == "Darwin":
+            _convert_with_macos_word(filename, output_filename, output_dir)
+        else:
+            _convert_with_windows_word(filename, output_filename, output_dir)
+        return output_filename
+    except (subprocess.SubprocessError, FileNotFoundError, OSError) as exc:
+        if not lo_found and _is_missing_word_error(system, exc):
+            raise ConfigurationError(
+                f"PDF conversion on {system} requires LibreOffice or Microsoft Word.",
+                suggestion=(
+                    "Install LibreOffice (recommended) or ensure Microsoft Word is "
+                    "installed and accessible."
+                ),
+            ) from exc
+
+        lo_detail = _format_subprocess_error(lo_error) if lo_error else "not available"
+        fallback_detail = _format_subprocess_error(exc)
+        raise DocumentProcessingError(
+            f"PDF conversion failed. LibreOffice error: {lo_detail}. "
+            f"Native Word fallback error: {fallback_detail}.",
+            suggestion=(
+                "Verify LibreOffice or Microsoft Word is installed, the document is "
+                "not locked, and retry."
+            ),
+        ) from exc
 
 
 def core_get_paragraph_text(doc: DocumentType, paragraph_index: int) -> dict[str, Any]:
