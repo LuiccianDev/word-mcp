@@ -43,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 
 MAX_BATCH_ELEMENTS = 5_000
+MAX_BATCH_ITEMS = 5_000
+MAX_BATCH_TABLE_CELLS = 50_000
+MAX_BATCH_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_LIST_DEPTH = 10
 VALID_MARGIN_KEYS = frozenset({"top", "bottom", "left", "right"})
 
@@ -306,6 +309,36 @@ def _resolve_alignment_field(
     return ALIGNMENT_MAP.get(align.lower())
 
 
+@dataclass
+class _BatchBudget:
+    """Tracks aggregate resource usage across a single batch render."""
+
+    items: int = 0
+    table_cells: int = 0
+    image_bytes: int = 0
+
+    def add_items(self, count: int = 1) -> None:
+        self.items += count
+        if self.items > MAX_BATCH_ITEMS:
+            raise ValueError(
+                f"Batch rendered items count ({self.items}) exceeds maximum limit ({MAX_BATCH_ITEMS})."
+            )
+
+    def add_table_cells(self, cells: int) -> None:
+        self.table_cells += cells
+        if self.table_cells > MAX_BATCH_TABLE_CELLS:
+            raise ValueError(
+                f"Batch total table cells ({self.table_cells}) exceeds maximum limit ({MAX_BATCH_TABLE_CELLS})."
+            )
+
+    def add_image_bytes(self, size_bytes: int) -> None:
+        self.image_bytes += size_bytes
+        if self.image_bytes > MAX_BATCH_IMAGE_BYTES:
+            raise ValueError(
+                f"Batch total embedded image bytes ({self.image_bytes}) exceeds maximum limit ({MAX_BATCH_IMAGE_BYTES})."
+            )
+
+
 def validate_batch_elements(elements: list[dict[str, Any]] | None) -> None:
     """Enforce bounded batch element count."""
     if elements is not None and not isinstance(elements, list):
@@ -328,6 +361,7 @@ def render_elements_batch(
         for idx, elem in enumerate(elements):
             validate_element(doc, elem, index=idx)
     counts: dict[str, int] = {}
+    budget = _BatchBudget()
     if elements:
         for idx, elem in enumerate(elements):
             if not isinstance(elem, dict):
@@ -336,7 +370,7 @@ def render_elements_batch(
                     index=idx,
                 )
             try:
-                t = render_element(doc, elem, index=idx)
+                t = render_element(doc, elem, budget=budget, index=idx)
             except ValidationError:
                 raise
             except (TypeError, ValueError, AttributeError) as exc:
@@ -596,12 +630,18 @@ def add_inline_formatted_text(paragraph: Any, text: str) -> None:
 
 
 def _render_list_items(
-    doc: DocumentType, items: Any, style_name: str, base_level: int = 0
+    doc: DocumentType,
+    items: Any,
+    style_name: str,
+    base_level: int = 0,
+    *,
+    _depth: int = 0,
+    budget: _BatchBudget | None = None,
 ) -> None:
     """Render flat or nested list items with dynamic indentation."""
-    if base_level > MAX_LIST_DEPTH:
+    if _depth > MAX_LIST_DEPTH:
         raise ValueError(
-            f"List nesting depth ({base_level}) exceeds maximum limit ({MAX_LIST_DEPTH})."
+            f"List nesting depth ({_depth}) exceeds maximum limit ({MAX_LIST_DEPTH})."
         )
     if isinstance(items, str):
         items = [items]
@@ -613,16 +653,34 @@ def _render_list_items(
                 raise ValueError(
                     f"List item level ({level}) must be between 0 and {MAX_LIST_DEPTH}."
                 )
+            if budget is not None:
+                budget.add_items(1)
             p = doc.add_paragraph(style=style_name)
             if level > 0:
                 p.paragraph_format.left_indent = Cm(0.63 * level)
             add_inline_formatted_text(p, text)
             children = item.get("children")
             if children:
-                _render_list_items(doc, children, style_name, base_level=level + 1)
+                _render_list_items(
+                    doc,
+                    children,
+                    style_name,
+                    base_level=min(level + 1, MAX_LIST_DEPTH),
+                    _depth=_depth + 1,
+                    budget=budget,
+                )
         elif isinstance(item, list):
-            _render_list_items(doc, item, style_name, base_level=base_level + 1)
+            _render_list_items(
+                doc,
+                item,
+                style_name,
+                base_level=min(base_level + 1, MAX_LIST_DEPTH),
+                _depth=_depth + 1,
+                budget=budget,
+            )
         else:
+            if budget is not None:
+                budget.add_items(1)
             p = doc.add_paragraph(style=style_name)
             if base_level > 0:
                 p.paragraph_format.left_indent = Cm(0.63 * base_level)
@@ -654,13 +712,18 @@ def _format_apa_reference(entry: str | dict[str, Any]) -> str:
 
 
 def render_element(
-    doc: DocumentType, elem: dict[str, Any], *, index: int | None = None
+    doc: DocumentType,
+    elem: dict[str, Any],
+    budget: _BatchBudget | None = None,
+    *,
+    index: int | None = None,
 ) -> str:
     """Render a single content element dictionary into the docx Document.
 
     Returns:
         Type of rendered element.
     """
+    active_budget = budget if budget is not None else _BatchBudget()
     if not isinstance(elem, dict):
         raise _element_validation_error(
             f"must be a dictionary, got {type(elem).__name__}.",
@@ -764,6 +827,7 @@ def render_element(
                 element_type=elem_type,
                 field="rows",
             ) from exc
+        active_budget.add_table_cells(total_rows * total_cols)
         validated_style = (
             _validate_table_style(doc, style) if style is not None else None
         )
@@ -801,7 +865,7 @@ def render_element(
                 field="items",
             )
         try:
-            _render_list_items(doc, items, "List Bullet")
+            _render_list_items(doc, items, "List Bullet", budget=active_budget)
         except (TypeError, ValueError) as exc:
             raise _element_validation_error(
                 str(exc),
@@ -821,7 +885,7 @@ def render_element(
                 field="items",
             )
         try:
-            _render_list_items(doc, items, "List Number")
+            _render_list_items(doc, items, "List Number", budget=active_budget)
         except (TypeError, ValueError) as exc:
             raise _element_validation_error(
                 str(exc),
@@ -898,6 +962,8 @@ def render_element(
 
         validate_image_header(resolved_img)
 
+        active_budget.add_image_bytes(resolved_img.stat().st_size)
+
         p = doc.add_paragraph()
         p.alignment = resolved_align
         run = p.add_run()
@@ -950,6 +1016,7 @@ def render_element(
                 field="items",
             )
         for entry in ref_items:
+            active_budget.add_items(1)
             if not isinstance(entry, (str, dict)):
                 raise _element_validation_error(
                     f"each reference must be a string or dict, got {type(entry).__name__}.",

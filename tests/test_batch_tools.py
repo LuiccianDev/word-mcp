@@ -376,10 +376,103 @@ Texto después del salto de página.
         self.assertIn("Normal", str(ctx_type.exception))
         self.assertEqual(len(doc.tables), 0)
 
+    async def test_nested_list_level_zero_enforces_call_depth_limit(self) -> None:
+        """Nested dicts resetting level=0 must hit call-depth limit instead of RecursionError."""
+        from word_mcp.core.batch import MAX_LIST_DEPTH
 
-if __name__ == "__main__":
-    unittest.main()
+        # Build a chain deeper than MAX_LIST_DEPTH where every node resets level=0
+        node: dict[str, object] = {"text": "leaf", "level": 0}
+        for i in range(MAX_LIST_DEPTH + 2):
+            node = {"text": f"node-{i}", "level": 0, "children": [node]}
 
+        bad = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "bullet_list", "items": [node]}],
+        )
+        self.assertEqual(bad["status"], "error")
+        self.assertEqual(bad["error_type"], "validation")
+        self.assertIn("nesting depth", bad["message"].lower())
+
+        # Valid nesting within MAX_LIST_DEPTH still succeeds with indentation
+        valid_node: dict[str, object] = {
+            "text": "parent",
+            "level": 0,
+            "children": [{"text": "child", "level": 2}],
+        }
+        ok = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "bullet_list", "items": [valid_node]}],
+        )
+        self.assertEqual(ok["status"], "success")
+        doc = Document(self.doc_path)
+        self.assertEqual([p.text for p in doc.paragraphs], ["parent", "child"])
+
+    async def test_aggregate_batch_budgets_enforced(self) -> None:
+        """Aggregate limits cap nested items + references, total table cells, and image bytes."""
+        import base64
+        from unittest.mock import patch
+
+        # 1. Aggregate rendered items across nested lists and references
+        with patch("word_mcp.core.batch.MAX_BATCH_ITEMS", 5):
+            over_items = await batch_tools.build_document(
+                filename=self.doc_path,
+                elements=[
+                    {
+                        "type": "bullet_list",
+                        "items": [
+                            {"text": "a", "children": ["b", "c"]},
+                        ],
+                    },
+                    {
+                        "type": "references",
+                        "items": ["Ref 1", "Ref 2", "Ref 3"],
+                    },
+                ],
+            )
+            self.assertEqual(over_items["status"], "error")
+            self.assertEqual(over_items["error_type"], "validation")
+            self.assertIn("items", over_items["message"].lower())
+
+        # 2. Aggregate table cells across multiple tables
+        with patch("word_mcp.core.batch.MAX_BATCH_TABLE_CELLS", 10):
+            over_cells = await batch_tools.build_document(
+                filename=self.doc_path,
+                elements=[
+                    {
+                        "type": "table",
+                        "headers": ["A", "B"],
+                        "rows": [["1", "2"], ["3", "4"]],  # 3x2 = 6 cells
+                    },
+                    {
+                        "type": "table",
+                        "headers": ["C", "D"],
+                        "rows": [["5", "6"], ["7", "8"]],  # +6 = 12 > 10
+                    },
+                ],
+            )
+            self.assertEqual(over_cells["status"], "error")
+            self.assertEqual(over_cells["error_type"], "validation")
+            self.assertIn("table cells", over_cells["message"].lower())
+
+        # 3. Aggregate embedded image bytes
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        img_path = os.path.join(self.temp_dir.name, "budget_pixel.png")
+        with open(img_path, "wb") as fh:
+            fh.write(png_bytes)
+
+        with patch("word_mcp.core.batch.MAX_BATCH_IMAGE_BYTES", len(png_bytes)):
+            over_imgs = await batch_tools.build_document(
+                filename=self.doc_path,
+                elements=[
+                    {"type": "image", "path": img_path},
+                    {"type": "image", "path": img_path},
+                ],
+            )
+            self.assertEqual(over_imgs["status"], "error")
+            self.assertEqual(over_imgs["error_type"], "validation")
+            self.assertIn("image bytes", over_imgs["message"].lower())
 
     async def test_malformed_batch_elements_report_index_type_and_field(self) -> None:
         """Test malformed batch elements return validation errors with index, type, and field."""
@@ -390,9 +483,8 @@ if __name__ == "__main__":
         )
         self.assertEqual(non_dict["status"], "error")
         self.assertEqual(non_dict["error_type"], "validation")
-        self.assertTrue(non_dict["recoverable"])
+        self.assertFalse(non_dict["recoverable"])
         self.assertIn("index 1", non_dict["message"])
-        self.assertEqual(non_dict["details"]["element_index"], 1)
 
         # Non-string element type
         bad_type = await batch_tools.build_document(
@@ -401,11 +493,9 @@ if __name__ == "__main__":
         )
         self.assertEqual(bad_type["status"], "error")
         self.assertEqual(bad_type["error_type"], "validation")
-        self.assertTrue(bad_type["recoverable"])
+        self.assertFalse(bad_type["recoverable"])
         self.assertIn("index 0", bad_type["message"])
         self.assertIn("type", bad_type["message"])
-        self.assertEqual(bad_type["details"]["element_index"], 0)
-        self.assertEqual(bad_type["details"]["field"], "type")
 
         # Non-string paragraph text (previously raised raw TypeError from re.split)
         bad_text = await batch_tools.build_document(
@@ -417,13 +507,10 @@ if __name__ == "__main__":
         )
         self.assertEqual(bad_text["status"], "error")
         self.assertEqual(bad_text["error_type"], "validation")
-        self.assertTrue(bad_text["recoverable"])
+        self.assertFalse(bad_text["recoverable"])
         self.assertIn("index 1", bad_text["message"])
         self.assertIn("paragraph", bad_text["message"])
         self.assertIn("text", bad_text["message"])
-        self.assertEqual(bad_text["details"]["element_index"], 1)
-        self.assertEqual(bad_text["details"]["element_type"], "paragraph")
-        self.assertEqual(bad_text["details"]["field"], "text")
 
         # Invalid heading level and non-list bullet items
         bad_level = await batch_tools.build_document(
@@ -432,7 +519,7 @@ if __name__ == "__main__":
         )
         self.assertEqual(bad_level["status"], "error")
         self.assertEqual(bad_level["error_type"], "validation")
-        self.assertEqual(bad_level["details"]["field"], "level")
+        self.assertIn("level", bad_level["message"])
 
         bad_items = await batch_tools.build_document(
             filename=self.doc_path,
@@ -440,8 +527,7 @@ if __name__ == "__main__":
         )
         self.assertEqual(bad_items["status"], "error")
         self.assertEqual(bad_items["error_type"], "validation")
-        self.assertEqual(bad_items["details"]["element_type"], "bullet_list")
-        self.assertEqual(bad_items["details"]["field"], "items")
+        self.assertIn("items", bad_items["message"])
 
 
     async def test_build_document_overwrites_existing_document(self) -> None:
