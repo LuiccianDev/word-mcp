@@ -301,7 +301,11 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
         checks.append(SecurityCheck("S3_ZIP_PREFLIGHT_CONTEXT", False, "Opened corrupt file without error"))
     except Exception as exc:
         exc_name = type(exc).__name__
-        is_domain_err = exc_name in {"ValidationError", "DocumentOperationError", "SecurityError"}
+        is_domain_err = exc_name in {
+            "ValidationError",
+            "DocumentProcessingError",
+            "SecurityError",
+        }
         checks.append(
             SecurityCheck(
                 "S3_ZIP_PREFLIGHT_CONTEXT",
