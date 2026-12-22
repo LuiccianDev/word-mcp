@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, TypeVar, cast
+from typing import Any, BinaryIO, Literal, TypeVar, cast
 
 from fastmcp.exceptions import ToolError
 
@@ -105,15 +105,22 @@ class PathRule:
     fallback_from: str | None = None
     fallback_suffix: str | None = None
     fallback_stem_suffix: str | None = None
+    check_ooxml: bool | None = None
 
 
-def _fast_check_ooxml_zip(path: Path) -> None:
+def _fast_check_ooxml_zip(
+    source: Path | BinaryIO, *, display_path: str | Path | None = None
+) -> None:
     """Verify OOXML ZIP container structure and decompression bounds."""
-    label = redact_path(path)
+    label = (
+        redact_path(display_path)
+        if display_path is not None
+        else (redact_path(source) if isinstance(source, (str, Path)) else "<stream>")
+    )
     try:
         # Open ZipFile directly instead of zipfile.is_zipfile so OS sharing/lock
         # PermissionErrors surface as file_operation rather than looking corrupt.
-        with zipfile.ZipFile(path, "r") as zf:
+        with zipfile.ZipFile(source, "r") as zf:
             infos = zf.infolist()
             if len(infos) > MAX_ZIP_ENTRIES:
                 raise DocumentProcessingError(
@@ -315,7 +322,13 @@ def _validate_read_dir(resolved: Path) -> Path:
     return resolved
 
 
-def _validate_read_file(resolved: Path, policy: _AccessPolicy, param_name: str) -> Path:
+def _validate_read_file(
+    resolved: Path,
+    policy: _AccessPolicy,
+    param_name: str,
+    *,
+    check_ooxml: bool | None = None,
+) -> Path:
     """Validate preconditions for reading or modifying an existing file."""
     if not resolved.exists():
         suggestion = (
@@ -360,7 +373,8 @@ def _validate_read_file(resolved: Path, policy: _AccessPolicy, param_name: str) 
                 },
             )
 
-    if policy.check_ooxml:
+    should_check_ooxml = policy.check_ooxml if check_ooxml is None else check_ooxml
+    if should_check_ooxml:
         _fast_check_ooxml_zip(resolved)
 
     if policy.require_writeable:
@@ -375,6 +389,7 @@ def validate_path(
     *,
     param_name: str = "filename",
     default_ext: str | None = None,
+    check_ooxml: bool | None = None,
 ) -> Path:
     """Enforce sandbox containment, file/dir preconditions, and fast OOXML checks."""
     if not isinstance(raw_path, str):
@@ -393,7 +408,9 @@ def validate_path(
         return _validate_create_file(resolved, policy, param_name)
     if policy.kind == "read_dir":
         return _validate_read_dir(resolved)
-    return _validate_read_file(resolved, policy, param_name)
+    return _validate_read_file(
+        resolved, policy, param_name, check_ooxml=check_ooxml
+    )
 
 
 def _validate_docx_path(path_str: str) -> dict[str, Any] | None:
@@ -562,6 +579,7 @@ def _validate_rule_many(param_name: str, rule: PathRule, raw_val: Any) -> list[s
                 rule.access,
                 param_name=param_name,
                 default_ext=rule.default_ext,
+                check_ooxml=rule.check_ooxml,
             )
         )
         for item in raw_val
@@ -595,6 +613,7 @@ def _apply_path_rule(
         rule.access,
         param_name=param_name,
         default_ext=rule.default_ext,
+        check_ooxml=rule.check_ooxml,
     )
     resolved_str = str(resolved)
     if param_name in bound_arguments or (
@@ -734,22 +753,22 @@ def tool_boundary(
 
 
 def validate_docx_read(
-    param_name: str, *, operation: str | None = None
+    param_name: str, *, operation: str | None = None, check_ooxml: bool = False
 ) -> Callable[[F], F]:
     """Boundary preset for read-only .docx tools."""
     return tool_boundary(
-        {param_name: PathRule(PathAccess.DOCX_READ)},
+        {param_name: PathRule(PathAccess.DOCX_READ, check_ooxml=check_ooxml)},
         operation=operation,
         primary_path_param=param_name,
     )
 
 
 def validate_docx_write(
-    param_name: str, *, operation: str | None = None
+    param_name: str, *, operation: str | None = None, check_ooxml: bool = False
 ) -> Callable[[F], F]:
     """Boundary preset for read-write .docx tools."""
     return tool_boundary(
-        {param_name: PathRule(PathAccess.DOCX_WRITE)},
+        {param_name: PathRule(PathAccess.DOCX_WRITE, check_ooxml=check_ooxml)},
         operation=operation,
         primary_path_param=param_name,
     )

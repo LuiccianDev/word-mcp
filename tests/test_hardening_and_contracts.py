@@ -469,6 +469,106 @@ async def test_ooxml_zip_bomb_rejected_before_document_open(
 
 
 @pytest.mark.asyncio
+async def test_single_open_ooxml_validation_and_preflight_preservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import builtins
+    import zipfile
+
+    import word_mcp.core.document_context as dc_mod
+    import word_mcp.validation.document_validators as dv_mod
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    valid_path = tmp_path / "single_stream.docx"
+    doc = Document()
+    doc.add_paragraph("Hello single open")
+    doc.save(valid_path)
+
+    real_open = builtins.open
+    real_check = dv_mod._fast_check_ooxml_zip
+    open_calls: list[Path] = []
+    check_sources: list[Any] = []
+
+    def tracking_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        try:
+            if Path(file).resolve() == valid_path.resolve() and "r" in mode:
+                open_calls.append(Path(file))
+        except TypeError:
+            pass
+        return real_open(file, mode, *args, **kwargs)
+
+    def tracking_check(source: Any, **kwargs: Any) -> None:
+        check_sources.append(source)
+        return real_check(source, **kwargs)
+
+    with (
+        patch.object(builtins, "open", side_effect=tracking_open),
+        patch.object(dv_mod, "_fast_check_ooxml_zip", side_effect=tracking_check),
+        patch.object(dc_mod, "_fast_check_ooxml_zip", side_effect=tracking_check),
+    ):
+        read_res = await document_tools.get_document_text(str(valid_path))
+        assert read_res["status"] == "success"
+        assert len(open_calls) == 1
+        assert len(check_sources) == 1
+        assert not isinstance(check_sources[0], Path)
+
+        open_calls.clear()
+        check_sources.clear()
+        write_res = await content_tools.add_paragraph(str(valid_path), "Second line")
+        assert write_res["status"] == "success"
+        assert len(open_calls) == 1
+        assert len(check_sources) == 1
+        assert not isinstance(check_sources[0], Path)
+
+    # Corrupt file and ZIP bomb are still rejected before Document(...) is invoked
+    corrupt_path = tmp_path / "corrupt.docx"
+    corrupt_path.write_bytes(b"not a zip archive")
+
+    bomb_path = tmp_path / "bomb_single.docx"
+    with zipfile.ZipFile(bomb_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/document.xml", "A" * (2 * 1024 * 1024))
+
+    with patch.object(dc_mod, "Document") as mock_document:
+        corrupt_read = await document_tools.get_document_text(str(corrupt_path))
+        _assert_canonical_error(
+            corrupt_read, error_type="document_processing", recoverable=True
+        )
+        corrupt_write = await content_tools.add_paragraph(str(corrupt_path), "Nope")
+        _assert_canonical_error(
+            corrupt_write, error_type="document_processing", recoverable=True
+        )
+        bomb_write = await content_tools.add_paragraph(str(bomb_path), "Nope")
+        _assert_canonical_error(
+            bomb_write, error_type="document_processing", recoverable=True
+        )
+        mock_document.assert_not_called()
+
+    # Tools without document_context keep preflight OOXML validation active
+    copy_corrupt = await document_tools.copy_document(
+        str(corrupt_path), str(tmp_path / "copy_out.docx")
+    )
+    _assert_canonical_error(
+        copy_corrupt, error_type="document_processing", recoverable=True
+    )
+
+    protect_corrupt = await protection_tools.protect_document(
+        str(corrupt_path), "secret"
+    )
+    _assert_canonical_error(
+        protect_corrupt, error_type="document_processing", recoverable=True
+    )
+
+    restricted_corrupt = await protection_tools.add_restricted_editing(
+        str(corrupt_path), "secret", []
+    )
+    _assert_canonical_error(
+        restricted_corrupt, error_type="document_processing", recoverable=True
+    )
+
+
+@pytest.mark.asyncio
 async def test_protection_empty_password_signature_tamper_and_sidecar_hardening(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

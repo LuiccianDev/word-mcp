@@ -208,7 +208,7 @@ async def copy_document(
     {
         "target_filename": PathRule(PathAccess.DOCX_CREATE, default_ext=".docx"),
         "source_filenames": PathRule(
-            PathAccess.DOCX_READ, many=True, default_ext=".docx"
+            PathAccess.DOCX_READ, many=True, default_ext=".docx", check_ooxml=False
         ),
     },
     operation="merge documents",

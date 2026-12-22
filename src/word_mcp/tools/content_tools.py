@@ -88,7 +88,7 @@ async def add_paragraph(
 
 @tool_boundary(
     {
-        "filename": PathRule(PathAccess.DOCX_WRITE),
+        "filename": PathRule(PathAccess.DOCX_WRITE, check_ooxml=False),
         "image_path": PathRule(PathAccess.SANDBOX_FILE_READ),
     },
     operation="add picture",
@@ -185,26 +185,25 @@ async def search_and_replace(
 
     with document_context(filename, mode="write") as doc:
         replacement_count = core_find_and_replace_text(doc, find_text, replace_text)
+        if replacement_count == 0:
+            suggestion = (
+                "Verify the exact search text with find_text_in_document."
+                if get_active_tool_mode() == "full"
+                else "Verify the exact search text with word_document (action='find_text')."
+            )
+            raise ValidationError(
+                f"No occurrences of '{find_text}' found in {filename}",
+                suggestion=suggestion,
+            )
 
-    if replacement_count > 0:
-        return OperationResult(
-            status="success",
-            message=(
-                f"Replaced {replacement_count} occurrence(s) of '{find_text}' "
-                f"with '{replace_text}' in {filename}"
-            ),
-            details={"replacements_made": replacement_count},
-        ).model_dump()
-
-    suggestion = (
-        "Verify the exact search text with find_text_in_document."
-        if get_active_tool_mode() == "full"
-        else "Verify the exact search text with word_document (action='find_text')."
-    )
-    raise ValidationError(
-        f"No occurrences of '{find_text}' found in {filename}",
-        suggestion=suggestion,
-    )
+    return OperationResult(
+        status="success",
+        message=(
+            f"Replaced {replacement_count} occurrence(s) of '{find_text}' "
+            f"with '{replace_text}' in {filename}"
+        ),
+        details={"replacements_made": replacement_count},
+    ).model_dump()
 
 
 @validate_docx_write("filename")

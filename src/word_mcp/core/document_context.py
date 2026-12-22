@@ -90,25 +90,29 @@ def atomic_write_target(target: str | Path, mode: int | None = None) -> Iterator
 def document_context(
     filename: str | Path, mode: str = "read"
 ) -> Generator[DocumentType, None, None]:
-    """Single-open Document lifecycle manager with atomic write on mode='write'."""
+    """Single-open Document lifecycle manager with atomic write on mode='write'/'create'."""
     target = os.fspath(filename)
-    if mode not in ("read", "write"):
+    if mode not in ("read", "write", "create"):
         raise ValidationError(f"Unsupported document_context mode: '{mode}'.")
     if not os.path.exists(target) and mode == "read":
         raise DocumentProcessingError(f"Document not found: {redact_path(target)}")
 
     try:
-        if os.path.exists(target):
+        if mode == "create":
+            doc = Document()
+        elif os.path.exists(target):
             from word_mcp.validation.document_validators import _fast_check_ooxml_zip
 
-            _fast_check_ooxml_zip(Path(target))
-            doc = Document(target)
+            with open(target, "rb") as fh:
+                _fast_check_ooxml_zip(fh, display_path=target)
+                fh.seek(0)
+                doc = Document(fh)
         else:
             doc = Document()
 
         yield doc
 
-        if mode == "write":
+        if mode in ("write", "create"):
             with atomic_write_target(target) as tmp_path:
                 doc.save(str(tmp_path))
 
