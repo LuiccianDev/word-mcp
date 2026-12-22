@@ -241,12 +241,19 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
 
         last_error: Exception | None = None
         for cmd_name in lo_commands:
+            resolved_cmd = shutil.which(cmd_name)
+            if resolved_cmd is None:
+                last_error = FileNotFoundError(
+                    f"LibreOffice executable '{cmd_name}' was not found."
+                )
+                continue
+            executable = os.path.abspath(resolved_cmd)
             try:
                 with tempfile.TemporaryDirectory(
                     prefix=".word_mcp_pdf_"
                 ) as staging_dir:
                     cmd = [
-                        cmd_name,
+                        executable,
                         "--headless",
                         "--convert-to",
                         "pdf",
@@ -254,8 +261,13 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                         staging_dir,
                         filename,
                     ]
-                    subprocess.run(
-                        cmd, capture_output=True, text=True, timeout=60, check=True
+                    subprocess.run(  # noqa: S603 - executable resolved via shutil.which with shell=False
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                        check=True,
+                        shell=False,
                     )
 
                     base_name = os.path.basename(filename)
