@@ -262,14 +262,17 @@ def apply_profile_typography(doc: DocumentType, profile: dict[str, Any]) -> None
         except (KeyError, AttributeError):
             continue
 
-    ensure_heading_style(doc)
     headings_cfg: dict[int, dict[str, Any]] = profile.get("headings", {})
     for level in range(1, 10):
         style_name = f"Heading {level}"
         try:
             h_style = doc.styles[style_name]
         except KeyError:
-            continue
+            ensure_heading_style(doc, level=level, overwrite_existing=False)
+            try:
+                h_style = doc.styles[style_name]
+            except KeyError:
+                continue
         cfg = headings_cfg.get(level)
         h_style.font.name = font_name
         h_style.paragraph_format.keep_with_next = True

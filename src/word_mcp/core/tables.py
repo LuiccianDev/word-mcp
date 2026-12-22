@@ -5,20 +5,33 @@ This module provides functionality for working with tables in Word documents,
 including formatting borders, applying styles, and copying tables between documents.
 """
 
+import logging
 import re
 from typing import Any
 
 from docx.document import Document
-from docx.oxml import OxmlElement, parse_xml
-from docx.oxml.ns import nsdecls, qn
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.table import Table, _Cell, _Row
 
 from word_mcp.core.styles import copy_run_formatting
+from word_mcp.exception import ValidationError
+
+
+logger = logging.getLogger(__name__)
 
 
 # Type aliases for better code readability
 CellBorderStyle = dict[str, str | bool | int]
 TableShading = list[list[str | None]]
+
+VALID_BORDER_STYLES: dict[str, str] = {
+    "none": "nil",
+    "single": "single",
+    "double": "double",
+    "thick": "thick",
+}
+HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")
 
 MAX_TABLE_ROWS = 5_000
 MAX_TABLE_COLS = 100
@@ -26,6 +39,7 @@ MAX_TABLE_CELLS = 50_000
 MAX_TABLE_ROW_LIMIT = 100
 MAX_TABLE_CELL_CHARS = 500
 MAX_BULK_TABLE_ROWS_TOTAL = 200
+HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")
 
 
 def validate_table_dimensions(rows: int, cols: int) -> None:
@@ -95,6 +109,49 @@ def set_cell_border(cell: _Cell, **kwargs: str | bool | int) -> None:
             tc_borders.append(border_element)
 
 
+def validate_border_style(border_style: Any) -> str:
+    """Validate and normalize a table border style name."""
+    if not isinstance(border_style, str):
+        allowed = ", ".join(sorted(VALID_BORDER_STYLES))
+        raise ValidationError(
+            f"Invalid border_style {border_style!r}. Allowed values: {allowed}."
+        )
+    normalized = border_style.strip().lower()
+    if normalized not in VALID_BORDER_STYLES:
+        allowed = ", ".join(sorted(VALID_BORDER_STYLES))
+        raise ValidationError(
+            f"Invalid border_style '{border_style}'. Allowed values: {allowed}."
+        )
+    return normalized
+
+
+def validate_table_shading(shading: Any) -> None:
+    """Validate that every non-empty shading cell is a 6-digit hex color."""
+    if not isinstance(shading, list):
+        raise ValidationError(
+            "Invalid shading: expected a 2D list of 6-digit hex color strings."
+        )
+    for row_idx, row_colors in enumerate(shading):
+        if not isinstance(row_colors, list):
+            raise ValidationError(
+                f"Invalid shading at row {row_idx}: expected a list of hex color strings."
+            )
+        for col_idx, color in enumerate(row_colors):
+            if color is None or color == "":
+                continue
+            if not isinstance(color, str):
+                raise ValidationError(
+                    f"Invalid shading color {color!r} at row {row_idx}, col {col_idx}. "
+                    "Expected a 6-digit hex color (e.g., '#FF0000' or 'FF0000')."
+                )
+            cleaned_color = color[1:] if color.startswith("#") else color
+            if not HEX_COLOR_RE.match(cleaned_color):
+                raise ValidationError(
+                    f"Invalid shading color '{color}' at row {row_idx}, col {col_idx}. "
+                    "Expected a 6-digit hex color (e.g., '#FF0000' or 'FF0000')."
+                )
+
+
 def apply_table_style(
     table: Table,
     has_header_row: bool = False,
@@ -110,24 +167,31 @@ def apply_table_style(
         shading: Optional 2D list of cell background colors (by row and column).
 
     Returns:
-        bool: True if formatting was applied successfully, False otherwise.
+        bool: True when formatting is applied successfully.
+
+    Raises:
+        ValidationError: If border_style or any non-empty shading color is invalid.
     """
-    try:
-        # Format header row if requested
-        if has_header_row and table.rows:
-            _format_header_row(table.rows[0])
+    normalized_border: str | None = None
+    if border_style is not None:
+        normalized_border = validate_border_style(border_style)
+    if shading is not None:
+        validate_table_shading(shading)
 
-        # Apply borders if specified
-        if border_style is not None:
-            _apply_border_style(table, border_style)
+    rows = table.rows
+    # Format header row if requested
+    if has_header_row and len(rows) > 0:
+        _format_header_row(next(iter(rows)))
 
-        # Apply cell shading if specified
-        if shading is not None:
-            _apply_shading(table, shading)
+    # Apply borders if specified
+    if normalized_border is not None:
+        _apply_border_style(table, normalized_border)
 
-        return True
-    except (OSError, ValueError, KeyError):
-        return False
+    # Apply cell shading if specified
+    if shading is not None:
+        _apply_shading(table, shading)
+
+    return True
 
 
 def copy_table(source_table: Table, target_doc: Document) -> Table:
@@ -143,22 +207,24 @@ def copy_table(source_table: Table, target_doc: Document) -> Table:
     Raises:
         ValueError: If the source table has no rows or columns.
     """
-    if not source_table.rows or not source_table.columns:
+    source_rows = source_table.rows
+    source_cols = source_table.columns
+    if not source_rows or not source_cols:
         raise ValueError("Source table has no rows or columns")
 
     # Create a new table with matching dimensions
     new_table: Table = target_doc.add_table(
-        rows=len(source_table.rows), cols=len(source_table.columns)
+        rows=len(source_rows), cols=len(source_cols)
     )
 
     # Apply the same style if possible
     _apply_table_style(source_table, new_table)
 
     # Copy cell contents and formatting
-    for i, row in enumerate(source_table.rows):
-        for j, cell in enumerate(row.cells):
-            if i < len(new_table.rows) and j < len(new_table.rows[i].cells):
-                _copy_table_cell_contents(cell, new_table.cell(i, j))
+    new_rows = new_table.rows
+    for src_row, dst_row in zip(source_rows, new_rows):
+        for src_cell, dst_cell in zip(src_row.cells, dst_row.cells):
+            _copy_table_cell_contents(src_cell, dst_cell)
 
     return new_table
 
@@ -180,16 +246,18 @@ def core_add_table(
     validate_table_dimensions(rows, cols)
 
     table: Table = doc.add_table(rows=rows, cols=cols)
-    table.style = "Table Grid"
+    try:
+        table.style = "Table Grid"
+    except (KeyError, ValueError) as exc:
+        logger.warning(
+            "Table style 'Table Grid' is unavailable; keeping default table style: %s",
+            exc,
+        )
 
     if data:
-        for i, row_data in enumerate(data):
-            if i >= rows:
-                break
-            for j, cell_value in enumerate(row_data):
-                if j >= cols:
-                    break
-                table.cell(i, j).text = str(cell_value)
+        for row, row_data in zip(table.rows, data):
+            for cell, cell_value in zip(row.cells, row_data):
+                cell.text = str(cell_value)
 
     return table
 
@@ -213,14 +281,8 @@ def _apply_border_style(table: Table, border_style: str) -> None:
         table: The table to apply borders to.
         border_style: The style of border to apply.
     """
-    border_map = {
-        "none": "nil",
-        "single": "single",
-        "double": "double",
-        "thick": "thick",
-    }
-
-    border_val = border_map.get(border_style.lower(), "single")
+    normalized = validate_border_style(border_style)
+    border_val = VALID_BORDER_STYLES[normalized]
 
     for row in table.rows:
         for cell in row.cells:
@@ -235,40 +297,32 @@ def _apply_border_style(table: Table, border_style: str) -> None:
             )
 
 
-def _apply_shading(table: Table, shading: TableShading) -> None:
-    """Apply cell-by-cell shading to a table.
+def _apply_shading(table: Table, shading: TableShading) -> int:
+    """Apply cell-by-cell shading to a table and return the count of shaded cells.
 
     Args:
         table: The table to apply shading to.
         shading: 2D list of color values (by row and column).
     """
-    HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")  # noqa: N806
+    validate_table_shading(shading)
+    shaded_count = 0
 
-    for i, row_colors in enumerate(shading):
-        if i >= len(table.rows):
-            break
-
-        for j, color in enumerate(row_colors):
-            if j >= len(table.rows[i].cells) or not color:
+    for row, row_colors in zip(table.rows, shading):
+        for cell, color in zip(row.cells, row_colors):
+            if not color:
                 continue
 
-            cleaned_color = color.lstrip("#")
-            if not HEX_COLOR_RE.match(cleaned_color):
-                continue
+            cleaned_color = color[1:] if color.startswith("#") else color
+            tc_pr = cell._tc.get_or_add_tcPr()
+            existing_shd = tc_pr.find(qn("w:shd"))
+            if existing_shd is not None:
+                tc_pr.remove(existing_shd)
+            shading_elm = OxmlElement("w:shd")
+            shading_elm.set(qn("w:fill"), cleaned_color.upper())
+            tc_pr.append(shading_elm)
+            shaded_count += 1
 
-            try:
-                cell = table.rows[i].cells[j]
-                tc_pr = cell._tc.get_or_add_tcPr()
-                existing_shd = tc_pr.find(qn("w:shd"))
-                if existing_shd is not None:
-                    tc_pr.remove(existing_shd)
-                shading_elm = parse_xml(
-                    f'<w:shd {nsdecls("w")} w:fill="{cleaned_color}"/>'
-                )
-                tc_pr.append(shading_elm)
-            except (ValueError, AttributeError):
-                # Skip invalid color formats or malformed XML
-                continue
+    return shaded_count
 
 
 def _apply_table_style(source_table: Table, target_table: Table) -> None:
@@ -363,10 +417,11 @@ def _summarize_table(
     effective_limit: int,
 ) -> tuple[dict[str, Any], int]:
     """Build bounded summary (and optional row slice) for a single table."""
-    row_count = len(table.rows)
+    table_rows = table.rows
+    row_count = len(table_rows)
     col_count = len(table.columns) if row_count > 0 else 0
     headers, cells_truncated = (
-        _bound_row_cells(table.rows[0]) if row_count > 0 else ([], False)
+        _bound_row_cells(next(iter(table_rows))) if row_count > 0 else ([], False)
     )
     entry: dict[str, Any] = {
         "table_index": idx,
@@ -379,8 +434,8 @@ def _summarize_table(
         start_row = min(offset, row_count)
         end_row = min(row_count, start_row + effective_limit)
         rows: list[list[str]] = []
-        for r in range(start_row, end_row):
-            row_cells, row_clipped = _bound_row_cells(table.rows[r])
+        for row in table_rows[start_row:end_row]:
+            row_cells, row_clipped = _bound_row_cells(row)
             cells_truncated = cells_truncated or row_clipped
             rows.append(row_cells)
         rows_returned = len(rows)

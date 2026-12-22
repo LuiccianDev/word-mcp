@@ -35,163 +35,39 @@
   "tools": [
     {
       "name": "build_document",
-      "description": "Build a complete Word document with typography, margins, header/footer, tables, and content in a single pass."
+      "description": "Build a complete Word document with typography, margins, header/footer and content in a single pass."
     },
     {
       "name": "create_from_markdown",
-      "description": "Create a styled Word document directly from Markdown content in a single pass."
+      "description": "Create a styled Word document directly from Markdown text in a single pass."
     },
     {
       "name": "batch_add_content",
       "description": "Append multiple content blocks (headings, paragraphs, tables, lists) to an existing document in one pass."
     },
     {
-      "name": "create_document",
-      "description": "Create a new Word document with optional metadata."
+      "name": "word_document",
+      "description": "Document lifecycle, inspection, search, merge, and PDF export. Actions: create, copy, info, text, outline, list, merge, paragraph_text, find_text, to_pdf, read_range, get_tables. Pass args in `params`; use action='help' for schemas."
     },
     {
-      "name": "copy_document",
-      "description": "Create a copy of an existing Word document."
+      "name": "word_content",
+      "description": "Add, update, search/replace, or delete document content. Actions: add_heading, add_paragraph, add_picture, add_table, add_page_break, delete_paragraph, search_and_replace, add_toc, add_hyperlink, add_bookmark, batch_edit. Pass args in `params`; use action='help' for schemas."
     },
     {
-      "name": "get_document_info",
-      "description": "Get document metadata and properties."
+      "name": "word_format",
+      "description": "Format text, tables, styles, headers, and footers. Actions: format_text, create_style, format_table, add_header, add_footer. Pass args in `params`; use action='help' for schemas."
     },
     {
-      "name": "get_document_text",
-      "description": "Extract all text from a Word document."
+      "name": "word_protection",
+      "description": "Encrypt, unprotect, restrict editing, add signature marker, or verify. Actions: protect, unprotect, restrict_editing, add_signature, verify. Pass args in `params`; use action='help' for schemas."
     },
     {
-      "name": "get_document_outline",
-      "description": "Get paragraph previews and table dimensions from a document."
+      "name": "word_footnote",
+      "description": "Add footnotes/endnotes, convert footnotes, or style notes. Actions: add_footnote, add_endnote, convert_to_endnotes, customize_style. Pass args in `params`; use action='help' for schemas."
     },
     {
-      "name": "list_available_documents",
-      "description": "List available .docx documents with pagination support."
-    },
-    {
-      "name": "merge_documents",
-      "description": "Merge multiple Word documents into one file."
-    },
-    {
-      "name": "add_heading",
-      "description": "Add a heading to a document."
-    },
-    {
-      "name": "add_paragraph",
-      "description": "Add a paragraph to a document."
-    },
-    {
-      "name": "add_picture",
-      "description": "Insert an image into a document."
-    },
-    {
-      "name": "add_table",
-      "description": "Add a table to a document."
-    },
-    {
-      "name": "add_page_break",
-      "description": "Insert a page break in a document."
-    },
-    {
-      "name": "delete_paragraph",
-      "description": "Delete a paragraph from a document by index."
-    },
-    {
-      "name": "search_and_replace",
-      "description": "Search for text and replace matches in a document."
-    },
-    {
-      "name": "add_table_of_contents",
-      "description": "Generate and insert a table of contents."
-    },
-    {
-      "name": "format_text",
-      "description": "Apply text formatting to selected content."
-    },
-    {
-      "name": "create_custom_style",
-      "description": "Create a custom reusable style."
-    },
-    {
-      "name": "format_table",
-      "description": "Format table appearance including borders and shading."
-    },
-    {
-      "name": "protect_document",
-      "description": "Protect a document with a password."
-    },
-    {
-      "name": "unprotect_document",
-      "description": "Remove password protection from a document."
-    },
-    {
-      "name": "add_restricted_editing",
-      "description": "Enable restricted editing for document sections."
-    },
-    {
-      "name": "add_digital_signature",
-      "description": "Add a digital signature marker to a document."
-    },
-    {
-      "name": "verify_document",
-      "description": "Verify document protection and signature status."
-    },
-    {
-      "name": "add_footnote_to_document",
-      "description": "Add a footnote to a document."
-    },
-    {
-      "name": "add_endnote_to_document",
-      "description": "Add an endnote to a document."
-    },
-    {
-      "name": "convert_footnotes_to_endnotes_in_document",
-      "description": "Convert footnotes to endnotes in a document."
-    },
-    {
-      "name": "customize_footnote_style",
-      "description": "Customize footnote numbering and visual style."
-    },
-    {
-      "name": "get_paragraph_text_from_document",
-      "description": "Extract text from a specific paragraph index."
-    },
-    {
-      "name": "find_text_in_document",
-      "description": "Find text occurrences in a document."
-    },
-    {
-      "name": "convert_to_pdf",
-      "description": "Convert a Word document to PDF format."
-    },
-    {
-      "name": "add_header",
-      "description": "Add or update a document header."
-    },
-    {
-      "name": "add_footer",
-      "description": "Add or update a document footer."
-    },
-    {
-      "name": "add_hyperlink",
-      "description": "Insert a hyperlink into a document."
-    },
-    {
-      "name": "add_bookmark",
-      "description": "Insert a bookmark anchor in a document."
-    },
-    {
-      "name": "get_core_properties",
-      "description": "Read core document properties such as title and author."
-    },
-    {
-      "name": "set_core_properties",
-      "description": "Update core document metadata properties."
-    },
-    {
-      "name": "set_page_layout",
-      "description": "Set page orientation and layout options."
+      "name": "word_property",
+      "description": "Read/update core document properties and page layout. Actions: get_properties, set_properties, set_page_layout. Pass args in `params`; use action='help' for schemas."
     }
   ],
   "tools_generated": true,
@@ -229,58 +105,22 @@
   "_meta": {
     "com.luicciandev.word_mcp": {
       "tool_sections": {
-        "creation": [
-          "create_document",
-          "copy_document",
-          "merge_documents"
+        "single_pass_builders": [
+          "build_document",
+          "create_from_markdown",
+          "batch_add_content"
         ],
-        "document_reading": [
-          "get_document_info",
-          "get_document_text",
-          "get_document_outline",
-          "list_available_documents",
-          "get_paragraph_text_from_document",
-          "find_text_in_document"
+        "document_and_content": [
+          "word_document",
+          "word_content"
         ],
-        "content_editing": [
-          "add_heading",
-          "add_paragraph",
-          "add_picture",
-          "add_table",
-          "add_page_break",
-          "delete_paragraph",
-          "search_and_replace",
-          "add_table_of_contents"
+        "formatting_and_notes": [
+          "word_format",
+          "word_footnote"
         ],
-        "styles_and_formatting": [
-          "format_text",
-          "create_custom_style",
-          "format_table",
-          "set_page_layout"
-        ],
-        "headers_footers_and_links": [
-          "add_header",
-          "add_footer",
-          "add_hyperlink",
-          "add_bookmark"
-        ],
-        "footnotes_endnotes": [
-          "add_footnote_to_document",
-          "add_endnote_to_document",
-          "convert_footnotes_to_endnotes_in_document",
-          "customize_footnote_style"
-        ],
-        "protection_and_security": [
-          "protect_document",
-          "unprotect_document",
-          "add_restricted_editing",
-          "add_digital_signature",
-          "verify_document"
-        ],
-        "metadata_and_export": [
-          "get_core_properties",
-          "set_core_properties",
-          "convert_to_pdf"
+        "protection_and_properties": [
+          "word_protection",
+          "word_property"
         ]
       }
     }

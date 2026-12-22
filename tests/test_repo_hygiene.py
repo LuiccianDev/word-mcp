@@ -63,3 +63,13 @@ def test_ci_ignores_gitattributes_only_changes() -> None:
     for workflow in ("ci.yml", "codeql.yml"):
         body = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
         assert ".gitattributes" in body
+
+
+def test_gitignore_excludes_local_document_artifacts() -> None:
+    entries = {
+        line.strip()
+        for line in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert "documents/" in entries
+    assert "*.protection" in entries

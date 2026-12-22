@@ -4,10 +4,11 @@ This document provides a comprehensive reference for all tools available in the 
 
 > **Note:** Tool names are descriptive and do not use a namespace prefix (for example, `create_document`).
 >
-> **Compound Mode (Default):** By default (`WORD_MCP_TOOLS=compound`), the server exposes 9 tools (`build_document`, `create_from_markdown`, `batch_add_content`, `word_document`, `word_content`, `word_format`, `word_protection`, `word_footnote`, `word_property`) to minimize context overhead. Calling any of the 6 domain tools with `action="help"` returns full `required` and `optional` parameter schemas for all actions in that domain in a single call (or pass `params={"action": "<name>"}` to inspect one action), and `file_path` is automatically normalized to `filename`. Set `WORD_MCP_TOOLS=full` (or `granular`) to register all 40 individual tools below. Context-efficient compound actions include `word_document` (`read_range`, `get_tables`) and `word_content` (`batch_edit`).
+> **Compound Mode (Default):** By default (`WORD_MCP_TOOLS=compound`), the server exposes 9 tools (`build_document`, `create_from_markdown`, `batch_add_content`, `word_document`, `word_content`, `word_format`, `word_protection`, `word_footnote`, `word_property`) to minimize context overhead. Calling any of the 6 domain tools with `action="help"` returns full `required` and `optional` parameter schemas for all actions in that domain in a single call (or pass `params={"action": "<name>"}` to inspect one action), and `file_path` is automatically normalized to `filename`. Set `WORD_MCP_TOOLS=full` (or `granular`) to register all 43 individual tools below. Context-efficient actions include `read_document_range` (`word_document.read_range`), `get_document_tables` (`word_document.get_tables`), and `batch_edit_document` (`word_content.batch_edit`).
 
 ## Table of Contents
 
+- [Compound Mode Reference (Default — 9 Tools)](#compound-mode-reference-default--9-tools)
 - [Single-Pass & Batch Tools (Recommended)](#single-pass--batch-tools-recommended)
 - [Document Tools](#document-tools)
 - [Content Tools](#content-tools)
@@ -21,6 +22,26 @@ This document provides a comprehensive reference for all tools available in the 
 
 ---
 
+## Compound Mode Reference (Default — 9 Tools)
+
+In default `compound` mode, the 3 single-pass builders keep their direct typed schemas and the remaining 40 granular tools are dispatched via 6 domain tools (`action` + `params` dict).
+
+<!-- BEGIN COMPOUND_TOOLS_TABLE -->
+| Tool | Type | Dispatched Actions (40 total) |
+| --- | --- | --- |
+| `build_document` | Direct single-pass tool | Direct schema (`build_document`) |
+| `create_from_markdown` | Direct single-pass tool | Direct schema (`create_from_markdown`) |
+| `batch_add_content` | Direct single-pass tool | Direct schema (`batch_add_content`) |
+| `word_document` | Domain dispatcher (12 actions) | `create` -> `create_document`, `copy` -> `copy_document`, `info` -> `get_document_info`, `text` -> `get_document_text`, `outline` -> `get_document_outline`, `list` -> `list_available_documents`, `merge` -> `merge_documents`, `paragraph_text` -> `get_paragraph_text_from_document`, `find_text` -> `find_text_in_document`, `to_pdf` -> `convert_to_pdf`, `read_range` -> `read_document_range`, `get_tables` -> `get_document_tables` |
+| `word_content` | Domain dispatcher (11 actions) | `add_heading`, `add_paragraph`, `add_picture`, `add_table`, `add_page_break`, `delete_paragraph`, `search_and_replace`, `add_toc` -> `add_table_of_contents`, `add_hyperlink`, `add_bookmark`, `batch_edit` -> `batch_edit_document` |
+| `word_format` | Domain dispatcher (5 actions) | `format_text`, `create_style` -> `create_custom_style`, `format_table`, `add_header`, `add_footer` |
+| `word_protection` | Domain dispatcher (5 actions) | `protect` -> `protect_document`, `unprotect` -> `unprotect_document`, `restrict_editing` -> `add_restricted_editing`, `add_signature` -> `add_digital_signature`, `verify` -> `verify_document` |
+| `word_footnote` | Domain dispatcher (4 actions) | `add_footnote` -> `add_footnote_to_document`, `add_endnote` -> `add_endnote_to_document`, `convert_to_endnotes` -> `convert_footnotes_to_endnotes_in_document`, `customize_style` -> `customize_footnote_style` |
+| `word_property` | Domain dispatcher (3 actions) | `get_properties` -> `get_core_properties`, `set_properties` -> `set_core_properties`, `set_page_layout` |
+<!-- END COMPOUND_TOOLS_TABLE -->
+
+---
+
 ## Single-Pass & Batch Tools (Recommended)
 
 These high-performance tools generate or modify documents in **1 single MCP call**, saving over 90% of model tokens and conversational turns compared to legacy micro-calls.
@@ -28,7 +49,7 @@ These high-performance tools generate or modify documents in **1 single MCP call
 ### `build_document`
 
 ```python
-build_document(filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, orientation: str | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[dict[str, typing.Any]] | None = None, page_size: str | None = None) -> dict[str, typing.Any]
+build_document(filename: str, title: str | None = None, author: str | None = None, preset: Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact'] | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, orientation: Literal['portrait', 'landscape'] | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[typing.Annotated[word_mcp.models.input_models.HeadingElement | word_mcp.models.input_models.ParagraphElement | word_mcp.models.input_models.TableElement | word_mcp.models.input_models.BulletListElement | word_mcp.models.input_models.NumberedListElement | word_mcp.models.input_models.PageBreakElement | word_mcp.models.input_models.CalloutElement | word_mcp.models.input_models.ImageElement | word_mcp.models.input_models.TocElement | word_mcp.models.input_models.ReferencesElement | word_mcp.models.input_models.TitleBlockElement, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] | None = None, page_size: Literal['letter', 'a4', 'legal', 'a5'] | None = None) -> dict[str, typing.Any]
 ```
 
 Build a complete, professionally styled Word document in a single tool call with typography, margins, headers, footers, page numbers, headings, paragraphs, and tables.
@@ -70,7 +91,7 @@ Build a complete, professionally styled Word document in a single tool call with
 ### `create_from_markdown`
 
 ```python
-create_from_markdown(markdown_content: str, filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: str | None = None) -> dict[str, typing.Any]
+create_from_markdown(markdown_content: str, filename: str, title: str | None = None, author: str | None = None, preset: Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact'] | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: Literal['letter', 'a4', 'legal', 'a5'] | None = None) -> dict[str, typing.Any]
 ```
 
 Quickly draft and format a Word document from structured markdown text in a single pass.
@@ -102,7 +123,7 @@ Quickly draft and format a Word document from structured markdown text in a sing
 ### `batch_add_content`
 
 ```python
-batch_add_content(elements: list[dict[str, typing.Any]], filename: str | None = None, file_path: str | None = None) -> dict[str, typing.Any]
+batch_add_content(elements: list[typing.Annotated[word_mcp.models.input_models.HeadingElement | word_mcp.models.input_models.ParagraphElement | word_mcp.models.input_models.TableElement | word_mcp.models.input_models.BulletListElement | word_mcp.models.input_models.NumberedListElement | word_mcp.models.input_models.PageBreakElement | word_mcp.models.input_models.CalloutElement | word_mcp.models.input_models.ImageElement | word_mcp.models.input_models.TocElement | word_mcp.models.input_models.ReferencesElement | word_mcp.models.input_models.TitleBlockElement, FieldInfo(annotation=NoneType, required=True, discriminator='type')]], filename: str) -> dict[str, typing.Any]
 ```
 
 Append multiple structured elements (headings, paragraphs, tables, lists) to an existing Word document in 1 call without reloading between steps.
@@ -162,7 +183,7 @@ Create a copy of an existing Word document.
 ### `get_document_info`
 
 ```python
-get_document_info(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_info(filename: str, response_format: Literal['markdown', 'json'] = 'markdown') -> dict[str, typing.Any]
 ```
 
 Get metadata and properties of a Word document.
@@ -181,45 +202,50 @@ Get metadata and properties of a Word document.
 ### `get_document_text`
 
 ```python
-get_document_text(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_text(filename: str, response_format: Literal['markdown', 'json'] = 'markdown', max_chars: int = 20000, offset: int = 0) -> dict[str, typing.Any]
 ```
 
-Extract all text from a Word document.
+Extract text from a Word document with optional character pagination.
 
 **Parameters:**
 
 - `filename` (str): Path to the Word document
 - `response_format` (str, optional): Format of response - "markdown" for human-readable or "json" for structured data (default: "markdown")
+- `max_chars` (int, optional): Maximum number of characters to return (default: 20000, max: 50000)
+- `offset` (int, optional): Starting character offset for pagination (default: 0)
 
 **Returns:**
 
-- dict: Contains `status` and `text` (returns `{"status", "text"}`).
+- dict: Contains `status`, `text`, `total_chars`, `returned_chars`, `truncated`, and `next_offset`.
 
 ---
 
 ### `get_document_outline`
 
 ```python
-get_document_outline(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_outline(filename: str, response_format: Literal['markdown', 'json'] = 'markdown', max_paragraphs: int = 100, offset: int = 0, headings_only: bool = False) -> dict[str, typing.Any]
 ```
 
-Get the structure/outline of a Word document including paragraphs and tables.
+Get the structure/outline of a Word document including paginated paragraphs and tables.
 
 **Parameters:**
 
 - `filename` (str): Path to the Word document
 - `response_format` (str, optional): Format of response - "markdown" for human-readable or "json" for structured data (default: "markdown")
+- `max_paragraphs` (int, optional): Maximum number of paragraph entries to return (default: 100, max: 1000)
+- `offset` (int, optional): Starting offset among matching non-empty paragraphs (default: 0)
+- `headings_only` (bool, optional): When `True`, include only paragraphs with a `Heading` style while retaining `tables` (default: `False`)
 
 **Returns:**
 
-- dict: Returns `paragraphs` and `tables` (`{"paragraphs": [{"index", "text", "style"}], "tables": [{"index", "rows", "columns", "preview"}]}`). Paragraph text is truncated to 100 characters plus `...`. Tables include a 3x3 cell preview. There is no heading tree and no `status` key on success.
+- dict: Returns `paragraphs`, `tables`, `total_paragraphs`, `returned_paragraphs`, `truncated`, and `next_offset` (`{"paragraphs": [{"index", "text", "style"}], "tables": [{"index", "rows", "columns", "preview"}], ...}`). Paragraph text is truncated to 100 characters plus `...`. Tables include a 3x3 cell preview. There is no heading tree and no `status` key on success.
 
 ---
 
 ### `list_available_documents`
 
 ```python
-list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20, response_format: str = 'markdown') -> dict[str, typing.Any]
+list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20, response_format: Literal['markdown', 'json'] = 'markdown') -> dict[str, typing.Any]
 ```
 
 List all .docx files in the specified or allowed directories with pagination support. Only top-level `.docx` files in allowed directories are scanned.
@@ -244,7 +270,7 @@ List all .docx files in the specified or allowed directories with pagination sup
 ### `merge_documents`
 
 ```python
-merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True, response_format: str = 'markdown') -> dict[str, typing.Any]
+merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True, response_format: Literal['markdown', 'json'] = 'markdown') -> dict[str, typing.Any]
 ```
 
 Merge multiple Word documents into a single document.
@@ -345,7 +371,7 @@ Add an image to a Word document.
 ### `add_table`
 
 ```python
-add_table(filename: str, rows: int, cols: int, data: list[list[typing.Any]] | None = None) -> dict[str, typing.Any]
+add_table(filename: str, rows: int, cols: int, data: list[list[str | int | float | bool | None]] | None = None) -> dict[str, typing.Any]
 ```
 
 Add a table to a Word document.
@@ -422,6 +448,29 @@ Search for text and replace all occurrences in a Word document.
 
 ---
 
+### `batch_edit_document`
+
+```python
+batch_edit_document(filename: str, operations: list[typing.Annotated[word_mcp.models.input_models.ReplaceTextOp | word_mcp.models.input_models.ReplaceParagraphOp | word_mcp.models.input_models.DeleteParagraphOp | word_mcp.models.input_models.InsertAfterParagraphOp, FieldInfo(annotation=NoneType, required=True, discriminator='op')]]) -> dict[str, typing.Any]
+```
+
+Apply multiple content edit operations sequentially and atomically in a single document pass.
+
+**Parameters:**
+
+- `filename` (str): Path to the Word document
+- `operations` (list of dict): Non-empty list of edit operations executed in order against live `doc.paragraphs` indices:
+  - `{"op": "replace_text", "old_text": str, "new_text": str}` (non-empty `old_text`)
+  - `{"op": "replace_paragraph", "paragraph_index": int, "text": str}`
+  - `{"op": "delete_paragraph", "paragraph_index": int}`
+  - `{"op": "insert_after_paragraph", "paragraph_index": int, "text": str, "style": str (optional)}`
+
+**Returns:**
+
+- dict: Returns `{"status", "filename", "message", "applied_count", "operations"}`, where each entry in `operations` summarizes the executed `op` along with its `replacements` count or `paragraph_index`.
+
+---
+
 ## Format Tools
 
 ### `format_text`
@@ -479,7 +528,7 @@ Create a custom style in a Word document.
 ### `format_table`
 
 ```python
-format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: str | None = None, shading: list[list[str]] | None = None) -> dict[str, typing.Any]
+format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: Literal['none', 'single', 'double', 'thick'] | None = None, shading: list[list[str]] | None = None) -> dict[str, typing.Any]
 ```
 
 Format a table with borders, shading, and structure options.
@@ -660,7 +709,7 @@ Convert all footnotes to endnotes in a Word document.
 ### `customize_footnote_style`
 
 ```python
-customize_footnote_style(filename: str, numbering_format: str = '1, 2, 3', start_number: int = 1, font_name: str | None = None, font_size: int | None = None) -> dict[str, typing.Any]
+customize_footnote_style(filename: str, numbering_format: Literal['1, 2, 3', 'i, ii, iii', 'a, b, c', '*, †, ‡'] = '1, 2, 3', start_number: int = 1, font_name: str | None = None, font_size: int | None = None) -> dict[str, typing.Any]
 ```
 
 Customize the appearance of footnotes in a Word document.
@@ -718,6 +767,50 @@ Search for text in a Word document and return matching locations.
 **Returns:**
 
 - dict: Returns `{"status", "search_results": {"query", "match_case", "whole_word", "occurrences", "total_count", "truncated"}}` with `search_results`. Up to 100 occurrences are returned (`truncated` is `True` when `total_count > 100`); each occurrence has `location`, `position`, `match`, and a match-centered `context` snippet (`40` chars before, `60` chars after).
+
+---
+
+### `read_document_range`
+
+```python
+read_document_range(filename: str, start_index: int = 0, end_index: int | None = None, section_heading: str | None = None, max_chars: int = 4000) -> dict[str, typing.Any]
+```
+
+Read a context-bounded range of paragraphs by index or heading section without loading the entire document into context.
+
+**Parameters:**
+
+- `filename` (str): Path to the Word document
+- `start_index` (int, optional): Starting 0-based paragraph index (default: `0`)
+- `end_index` (int, optional): Inclusive ending 0-based paragraph index (default: `None`, reads to end of document or section)
+- `section_heading` (str, optional): Case-insensitive heading title to bound the slice to a specific section (default: `None`)
+- `max_chars` (int, optional): Character budget for returned paragraphs, capped at `50000` (default: `4000`)
+
+**Returns:**
+
+- dict: Returns `{"status", "filename", "paragraphs", "total_paragraphs", "returned_count", "truncated", "next_index"}` (plus `"section_found"` when `section_heading` is provided). Each item in `paragraphs` has `index`, `text`, and `style`.
+
+---
+
+### `get_document_tables`
+
+```python
+get_document_tables(filename: str, table_index: int | None = None, include_rows: bool = False, row_offset: int = 0, row_limit: int = 20) -> dict[str, typing.Any]
+```
+
+Inspect table metadata and optionally paginate table rows without flooding context.
+
+**Parameters:**
+
+- `filename` (str): Path to the Word document
+- `table_index` (int, optional): 0-based index of a specific table to inspect (default: `None`, inspects all tables)
+- `include_rows` (bool, optional): If `True`, include paginated row cell data for each returned table (default: `False`)
+- `row_offset` (int, optional): Starting 0-based row offset when `include_rows=True` (default: `0`)
+- `row_limit` (int, optional): Maximum rows returned per table when `include_rows=True`, capped at `200` (default: `20`; multi-table bulk reads share a 200-row total cap and cells are capped at 500 characters)
+
+**Returns:**
+
+- dict: Returns `{"status", "filename", "total_tables", "tables"}`. Each table entry includes `table_index`, `row_count`, `col_count`, and `headers` (plus `rows`, `row_offset`, `truncated` when `include_rows=True`, and `cells_truncated` if any cell was clipped).
 
 ---
 
@@ -873,7 +966,7 @@ Set the core metadata properties of the document.
 ### `set_page_layout`
 
 ```python
-set_page_layout(filename: str, section_index: int = 0, orientation: str = 'portrait', page_size: str = 'letter') -> dict[str, typing.Any]
+set_page_layout(filename: str, section_index: int = 0, orientation: Literal['portrait', 'landscape'] = 'portrait', page_size: Literal['letter', 'a4', 'legal', 'a5'] = 'letter') -> dict[str, typing.Any]
 ```
 
 Set the page layout orientation (portrait or landscape) for a specific section.

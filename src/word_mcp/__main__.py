@@ -32,10 +32,9 @@ def main() -> None:
     """Main CLI entry point."""
     parse_args(sys.argv[1:])
 
-    from word_mcp.server import create_server
+    from word_mcp.server import run_stdio_server
 
-    mcp = create_server()
-    mcp.run(transport="stdio")
+    run_stdio_server()
 
 
 if __name__ == "__main__":

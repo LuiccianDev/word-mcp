@@ -8,6 +8,7 @@ consistent formatting.
 
 # Standard library imports
 import logging
+import re
 from enum import Enum
 from typing import Any, Dict, Optional, Union
 
@@ -16,8 +17,11 @@ from docx.document import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.shared import Length, Pt, RGBColor
 
+from word_mcp.exception import ValidationError
+
 
 logger = logging.getLogger(__name__)
+HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")
 
 
 class StyleType(str, Enum):
@@ -79,21 +83,24 @@ class StyleSettings:
         return self.heading_sizes.get(level, self.heading_sizes.get(3, Pt(12)))
 
     def parse_color(self, value: Any) -> RGBColor:
-        """Parse color value to RGBColor using the defined color map."""
+        """Parse color value to RGBColor using the defined color map or 6-digit hex."""
         if value is None:
             return self.default_color
         if isinstance(value, RGBColor):
             return value
         if isinstance(value, str):
-            color_lower = value.lower()
+            cleaned = value.strip()
+            color_lower = cleaned.lower()
             if color_lower in self.colors:
                 return self.colors[color_lower]
-            try:
-                # Attempt to parse from hex string or similar
-                return RGBColor.from_string(value.lstrip("#"))
-            except (ValueError, AttributeError):
-                pass
-        return self.default_color
+            hex_candidate = cleaned[1:] if cleaned.startswith("#") else cleaned
+            if HEX_COLOR_RE.match(hex_candidate):
+                return RGBColor.from_string(hex_candidate.upper())
+        valid_names = ", ".join(sorted(self.colors))
+        raise ValidationError(
+            f"Invalid color {value!r}. Expected a named color ({valid_names}) "
+            "or a 6-digit hex color (e.g., '#FF0000' or 'FF0000')."
+        )
 
 
 # Global default settings
@@ -156,7 +163,10 @@ class ParagraphProperties:
 
 
 def ensure_heading_style(
-    doc: Document, settings: StyleSettings = DEFAULT_SETTINGS
+    doc: Document,
+    settings: StyleSettings = DEFAULT_SETTINGS,
+    level: int | None = None,
+    overwrite_existing: bool = True,
 ) -> None:
     """
     Ensure default heading styles exist in the document and match settings.
@@ -164,21 +174,32 @@ def ensure_heading_style(
     Args:
         doc: The document to ensure styles for.
         settings: Style settings to use for formatting.
+        level: Optional heading level (1-9) to ensure. When None, ensures levels 1-9.
+        overwrite_existing: Whether to overwrite font settings on existing styles.
     """
-    for level in range(1, 10):
-        style_name = f"Heading {level}"
+    if level is None:
+        levels: range | tuple[int, ...] = range(1, 10)
+    elif 1 <= level <= 9:
+        levels = (level,)
+    else:
+        return
+
+    for heading_level in levels:
+        style_name = f"Heading {heading_level}"
         try:
-            if style_name not in doc.styles:
-                style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
-            else:
+            if style_name in doc.styles:
+                if not overwrite_existing:
+                    continue
                 style = doc.styles[style_name]
+            else:
+                style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
 
             font = style.font
             font.name = settings.font_name
             font.bold = True
-            font.size = settings.get_heading_size(level)
-        except Exception as e:
-            logger.warning("Failed to ensure %s style: %s", style_name, e)
+            font.size = settings.get_heading_size(heading_level)
+        except (KeyError, ValueError) as exc:
+            logger.warning("Failed to ensure %s style: %s", style_name, exc)
 
 
 def ensure_table_style(doc: Document) -> None:
@@ -192,8 +213,8 @@ def ensure_table_style(doc: Document) -> None:
     if style_name not in doc.styles:
         try:
             doc.styles.add_style(style_name, WD_STYLE_TYPE.TABLE)
-        except Exception as e:
-            logger.warning("Failed to create %s style: %s", style_name, e)
+        except (KeyError, ValueError) as exc:
+            logger.warning("Failed to create %s style: %s", style_name, exc)
 
 
 def create_style(
@@ -220,46 +241,68 @@ def create_style(
     Returns:
         The created or existing style.
     """
-    try:
-        # Try to get existing style
-        return doc.styles.get_by_id(style_name, style_type)
-    except KeyError:
-        # Create new style
+    if not isinstance(style_name, str) or not style_name.strip():
+        raise ValidationError("style_name must be a non-empty string.")
+
+    if style_name in doc.styles:
+        existing_style = doc.styles[style_name]
+        if existing_style.type != style_type:
+            raise ValidationError(
+                f"Style '{style_name}' already exists with type {existing_style.type.name}, "
+                f"expected {style_type.name}."
+            )
+
+    if base_style is not None:
+        if not isinstance(base_style, str) or base_style not in doc.styles:
+            raise ValidationError(
+                f"Base style '{base_style}' does not exist in the document. "
+                "Specify an existing style name such as 'Normal'."
+            )
+        if doc.styles[base_style].type != style_type:
+            raise ValidationError(
+                f"Base style '{base_style}' has type {doc.styles[base_style].type.name}, "
+                f"expected {style_type.name}."
+            )
+
+    # Validate font and paragraph properties before mutating doc.styles
+    font_props_obj: Optional[FontProperties] = None
+    if font_props:
+        font_props_obj = FontProperties(**font_props, settings=settings)
+
+    para_props: Optional[ParagraphProperties] = None
+    if paragraph_props:
+        para_props = ParagraphProperties(**paragraph_props)
+
+    if style_name in doc.styles:
+        style = doc.styles[style_name]
+    else:
         style = doc.styles.add_style(style_name, style_type)
 
-        # Set base style if specified
-        if base_style and base_style in doc.styles:
-            style.base_style = doc.styles[base_style]
+    if base_style is not None:
+        style.base_style = doc.styles[base_style]
 
-        # Apply font properties if provided
-        if font_props:
-            font = style.font
-            # Pass settings to FontProperties
-            font_props_obj = FontProperties(**font_props, settings=settings)
+    if font_props and font_props_obj is not None:
+        font = style.font
+        if "name" in font_props and font_props_obj.name:
+            font.name = font_props_obj.name
+        if "size" in font_props and font_props_obj.size is not None:
+            font.size = font_props_obj.size
+        if "bold" in font_props and font_props_obj.bold is not None:
+            font.bold = font_props_obj.bold
+        if "italic" in font_props and font_props_obj.italic is not None:
+            font.italic = font_props_obj.italic
+        if "color" in font_props and font_props_obj.color is not None:
+            font.color.rgb = font_props_obj.color
 
-            if font_props_obj.name:
-                font.name = font_props_obj.name
-            if font_props_obj.size is not None:
-                font.size = font_props_obj.size
-            if font_props_obj.bold is not None:
-                font.bold = font_props_obj.bold
-            if font_props_obj.italic is not None:
-                font.italic = font_props_obj.italic
-            if font_props_obj.color is not None:
-                font.color.rgb = font_props_obj.color
+    if para_props is not None and hasattr(style, "paragraph_format"):
+        para_format = style.paragraph_format
+        if para_props.alignment is not None:
+            para_format.alignment = para_props.alignment
+        if para_props.spacing is not None:
+            para_format.line_spacing = para_props.spacing
+        if para_props.space_before is not None:
+            para_format.space_before = para_props.space_before
+        if para_props.space_after is not None:
+            para_format.space_after = para_props.space_after
 
-        # Apply paragraph properties if provided and style supports it
-        if paragraph_props and hasattr(style, "paragraph_format"):
-            para_props = ParagraphProperties(**paragraph_props)
-            para_format = style.paragraph_format
-
-            if para_props.alignment is not None:
-                para_format.alignment = para_props.alignment
-            if para_props.spacing is not None:
-                para_format.line_spacing = para_props.spacing
-            if para_props.space_before is not None:
-                para_format.space_before = para_props.space_before
-            if para_props.space_after is not None:
-                para_format.space_after = para_props.space_after
-
-        return style
+    return style

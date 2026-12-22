@@ -7,12 +7,15 @@ across all MCP tools, including error mapping and canonical OperationError build
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from typing import Any
 
+from docx.image.exceptions import UnrecognizedImageError
 from docx.opc.exceptions import PackageNotFoundError
 
 from ..models.response_models import OperationError
+from ..utils.path_redaction import redact_details, redact_path, sanitize_text
 from .exception_core import (
     ConfigurationError,
     DocumentProcessingError,
@@ -24,6 +27,23 @@ from .exception_core import (
 
 
 logger = logging.getLogger(__name__)
+
+_MAX_LOG_MESSAGE_LENGTH = 500
+_SENSITIVE_KV_RE = re.compile(
+    r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|authorization|credential|private[_-]?key)"
+    r"(\s*[:=]\s*)"
+    r"(?:'[^']*'|\"[^\"]*\"|[^\s,;)(\]]+)"
+)
+_CONTROL_WS_RE = re.compile(r"[\r\n\t\x00-\x1f\x7f]+")
+
+
+def _sanitize_log_text(text: str, *, max_length: int = _MAX_LOG_MESSAGE_LENGTH) -> str:
+    """Redact sensitive key-value secrets, collapse control whitespace, and bound length."""
+    sanitized = _SENSITIVE_KV_RE.sub(r"\1\2[REDACTED]", text)
+    sanitized = _CONTROL_WS_RE.sub(" ", sanitized).strip()
+    if len(sanitized) > max_length:
+        return f"{sanitized[:max_length]}...[truncated]"
+    return sanitized
 
 
 class ExceptionTool:
@@ -57,15 +77,28 @@ class ExceptionTool:
         },
         ValueError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
+        },
+        TypeError: {
+            "error_type": "validation",
+            "recoverable": True,
+        },
+        AttributeError: {
+            "error_type": "validation",
+            "recoverable": True,
         },
         IndexError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
         },
         KeyError: {
             "error_type": "validation",
+            "recoverable": True,
+        },
+        UnrecognizedImageError: {
+            "error_type": "validation",
             "recoverable": False,
+            "default_message": "Unsupported or unrecognized image format.",
         },
         PackageNotFoundError: {
             "error_type": "document_processing",
@@ -100,19 +133,25 @@ class ExceptionTool:
             Dictionary with error_type, recoverable, and message.
         """
         exc_type = type(exception)
+        sanitized_message = sanitize_text(str(exception))
 
         for exc_class, info in ExceptionTool.EXCEPTION_MAPPING.items():
             if issubclass(exc_type, exc_class):
+                fallback = info.get("default_message") or exc_type.__name__
                 return {
                     "error_type": info["error_type"],
                     "recoverable": info["recoverable"],
-                    "message": str(exception),
+                    "message": sanitized_message
+                    if sanitized_message.strip()
+                    else fallback,
                 }
 
         return {
             "error_type": "unknown",
-            "recoverable": True,
-            "message": str(exception),
+            "recoverable": False,
+            "message": sanitized_message
+            if sanitized_message.strip()
+            else exc_type.__name__,
         }
 
     @staticmethod
@@ -147,13 +186,20 @@ class ExceptionTool:
         if details:
             merged_details.update(details)
 
+        sanitized_suggestion = (
+            sanitize_text(effective_suggestion)
+            if effective_suggestion is not None
+            else None
+        )
+        redacted_details = redact_details(merged_details) if merged_details else None
+
         return OperationError(
             status="error",
             error_type=error_info["error_type"],
             message=error_info["message"],
-            suggestion=effective_suggestion,
+            suggestion=sanitized_suggestion,
             recoverable=error_info["recoverable"],
-            details=merged_details or None,
+            details=redacted_details,
         )
 
     @staticmethod
@@ -171,7 +217,9 @@ class ExceptionTool:
 
         context: list[str] = []
         if filename:
-            context.append(f"File: {filename}")
+            safe_filename = redact_path(filename)
+            if safe_filename:
+                context.append(f"File: {safe_filename}")
         if operation:
             context.append(f"Operation: {operation}")
 
@@ -181,13 +229,29 @@ class ExceptionTool:
 
         from ..utils.logging_config import is_dev_mode
 
-        if is_dev_mode():
-            exc_info: Exception | bool = (
+        error_type = op_error.error_type
+        sanitized_message = _sanitize_log_text(message)
+        sanitized_operation = (
+            _sanitize_log_text(operation) if operation else "unspecified"
+        )
+        include_exc_info = is_dev_mode() or error_type == "unknown"
+        exc_info: Exception | bool = (
+            (
                 exception
                 if exception.__traceback__ is not None
                 else sys.exc_info()[2] is not None
             )
-            logger.error("%s", message, exc_info=exc_info)
+            if include_exc_info
+            else False
+        )
+        logger.error(
+            "error_type=%s operation=%s recoverable=%s message=%s",
+            error_type,
+            sanitized_operation,
+            op_error.recoverable,
+            sanitized_message,
+            exc_info=exc_info,
+        )
 
         final_error = op_error.model_copy(update={"message": message})
         exclude = {"details"} if final_error.details is None else set()
@@ -196,6 +260,11 @@ class ExceptionTool:
     @staticmethod
     def _get_suggestion(error_type: str, exception: Exception) -> str | None:
         """Get a helpful suggestion based on error type."""
+        if isinstance(exception, UnrecognizedImageError):
+            return (
+                "Provide a valid, non-corrupted image file in a supported format "
+                "(PNG, JPEG, GIF, BMP, TIFF, or WMF)."
+            )
         suggestions = {
             "security_violation": (
                 "Move the target file into an allowed directory or configure "
@@ -208,5 +277,9 @@ class ExceptionTool:
             "permission_denied": "Ensure you have the necessary permissions to access the file.",
             "style": "Verify the style name exists in the document template.",
             "configuration": "Check the application configuration settings.",
+            "unknown": (
+                "An unexpected internal error occurred. Inspect the server stderr logs "
+                "for details instead of retrying automatically."
+            ),
         }
         return suggestions.get(error_type)

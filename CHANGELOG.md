@@ -9,29 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Added typed Pydantic v2 input schemas (`word_mcp.schemas`) and auto-derived `action="help"` parameter contracts for compound tools.
+- Added `ToolAnnotations` across MCP tools and aligned `manifest.json` and `docs/TOOLS.md` with the default 9-tool compound mode and 43-tool full mode.
+- Added `scripts/benchmark-hardening-perf.py` to measure performance, peak memory, asyncio event-loop responsiveness, and security/contract hardening against baseline.
+- Added `.github/dependabot.yml` for weekly grouped `uv` and `github-actions` updates, a `pip-audit` CI job, and a multi-OS Python 3.11–3.14 CI matrix with >=90% branch coverage enforcement on security and validation boundaries.
+
 ### Security
-- Rejected Win32 device prefixes, unauthorized UNC network paths, and Windows reserved DOS device names in `resolve_sandboxed_path` before filesystem resolution.
-- Added OOXML ZIP container entry count, uncompressed size, and compression ratio bounds in `_fast_check_ooxml_zip` to prevent ZIP bomb memory exhaustion.
-- Enforced `WORD_MCP_DIRS` sandbox containment, symlink rejection, and 64 KiB size limits on `.protection` sidecar reads/deletes, and bounded PBKDF2 iterations (`100_000..2_000_000`).
+- Rejected Win32 device prefixes, unauthorized UNC network paths, and Windows reserved DOS device names in `resolve_sandboxed_path` before filesystem resolution, and hardened case-insensitive platform path containment (`nt`/`darwin`).
+- Added OOXML ZIP container entry count, uncompressed size, and compression ratio bounds in `_fast_check_ooxml_zip` to prevent ZIP bomb memory exhaustion, and enforced ZIP preflight inside `document_context`.
+- Redacted host filesystem paths from error payloads (`word_mcp.utils.path_redaction`), failed closed on empty or invalid `WORD_MCP_DIRS`, and guarded `path_redaction` when `WORD_MCP_DIRS` is misconfigured.
+- Enforced `WORD_MCP_DIRS` sandbox containment, symlink rejection, and 64 KiB size limits on `.protection` sidecar reads/deletes, raised PBKDF2 default iterations to 600,000 (bounded `100_000..2_000_000`), and used `os.O_NOFOLLOW` / atomic writes for protection operations.
 - Fixed empty-password (`""`) bypass in `core_verify_document_protection` and missing password checks in `remove_protection_info`, and rejected empty passwords in protection tools.
 - Connected `core_verify_signature` to `verify_document`, hashed paragraphs and table cells excluding the trailing signature block so tamper detection works end to end.
-- Enforced `http://`, `https://`, and `mailto:` allowlisting in `core_add_hyperlink` and `batch.py` inline links.
-- Staged LibreOffice PDF conversions in a private temporary directory and verified PDF output existence before replacing target files.
-- Filtered symlinks and non-files in `list_available_documents` and verified parent directory writeability in `_check_file_writeable`.
-- Hardened `.github/workflows/release.yml` against tag/input shell injection and added explicit read-only `permissions` and `ruff format --check` to `.github/workflows/ci.yml`.
-- Upgraded locked dependencies (`fastmcp 4.2.6`, `mcp 2.3.0`, `cryptography 50.0.2`, `lxml 6.1.3`, `msoffcrypto-tool 6.1.0`, `starlette 1.10.0`, `pillow 13.0.0`) to resolve all 179 `pip-audit` advisories.
+- Enforced `http://`, `https://`, and `mailto:` allowlisting in `core_add_hyperlink` and `batch.py` inline links, and enforced aggregate batch cell/item budgets and nested list recursion limits.
+- Replaced `docx2pdf` with isolated LibreOffice and native Word/Pages bridge execution in private temporary directories, verifying PDF output before atomic replacement.
+- Pinned all GitHub Actions workflows to immutable commit SHAs, hardened `.github/workflows/release.yml` against tag/input shell injection, and added explicit read-only `permissions` and `ruff format --check` to `.github/workflows/ci.yml`.
+- Upgraded and upper-bounded runtime dependencies (`fastmcp>=4.2.6,<5.0`, `msoffcrypto-tool>=6.1.0,<7.0`, `python-docx>=1.2.0,<2.0`, `hatchling>=1.25,<2.0`) to keep builds reproducible and resolve `pip-audit` advisories.
+
+### Performance
+- Eliminated O(N^2) table cell and XML traversal overhead in `core/tables.py` and `utils/document_utils.py` via direct `<w:tc>` deduplication and `row.cells` access (~38x faster 50x8 table build and style).
+- Added O(1) paragraph style-map resolution in `core_get_document_structure` and `core_read_range`, single-pass directory scanning (`os.scandir`) in `list_available_documents`, and precompiled regexes in `core/batch.py`.
+- Offloaded synchronous MCP tools and validation preflight I/O to worker threads in `tool_boundary` to prevent asyncio event-loop stalls.
 
 ### Fixed
-- Replaced `print()` warnings in `core/styles.py` with `logger.warning` so `stdio` JSON-RPC framing is never corrupted, and normalized hex color / `Pt()` size handling in `create_style`.
+- Enforced strict fail-fast `ValidationError` handling across styles, colors, table shading, alignments, and batch elements instead of silent fallbacks.
+- Narrowed broad `except Exception` handlers across `src/word_mcp` to specific domain/system exceptions and added AST regression enforcement.
+- Replaced `print()` warnings in `core/styles.py` with `logger.warning` so `stdio` JSON-RPC framing is never corrupted, normalized hex color / `Pt()` size handling in `create_style`, and enforced LF (`newline="\n"`) writes in release/reference scripts.
 - Enforced resource caps on table dimensions, batch elements, list nesting depth, and footnote `start_number`, and wired `font_name`/`font_size` in `customize_footnote_style`.
 - Preserved sibling run styling in `core_format_text`, supported cross-run and header/footer replacement with accurate counts in `core_find_and_replace_text`, and preserved multi-run formatting and interleaved table order in `core_merge_documents`.
 - Fixed Clark notation border replacement (`qn()`), duplicate `<w:shd>` removal, and unique bookmark `w:id` generation, updated `server.py` `instructions` for active `WORD_MCP_TOOLS` mode, and replaced `" | Pág. "` with `" | Page "`.
 
 ### Changed
+- Added explicit pagination (`offset`, `max_chars`, `max_paragraphs`, `truncated`, `next_offset`) to `get_document_text`, `get_document_outline`, and `list_available_documents`.
 - Compressed `server.instructions` and compound tool descriptions to reduce per-session MCP initialization token overhead.
 - Bounded `core_find_text` (match-centered context and 100-match cap with `truncated` flag), `core_read_range` (oversized single-paragraph truncation and 50,000-char upper cap), and `core_get_tables` (500-char cell cap and 200-row multi-table bulk cap).
+- Set `asyncio_default_fixture_loop_scope = "function"` in `pyproject.toml` and added `pytest-cov>=7.1.0` to dev dependencies.
 
 ### Removed
+- Removed the `docx2pdf` dependency in favor of isolated LibreOffice and native platform PDF conversion bridges.
 - Removed the legacy SSE transport and `--transport`, `--host`, `--port`, and `--allow-remote` CLI flags from `word_mcp.__main__`; the server now runs exclusively over local `stdio`.
 
 ---

@@ -59,7 +59,7 @@ Add the server to `claude_desktop_config.json` and point `WORD_MCP_DIRS` to the 
 | Mode | Tools Exposed | Behavior |
 | :--- | :--- | :--- |
 | `compound` (default) | 9 tools | Exposes 3 single-pass builders plus 6 domain routers (`word_document` through `word_property`) with `action="help"` schema discovery. |
-| `full` / `granular` | 40 tools | Registers each atomic tool directly without a domain wrapper. |
+| `full` / `granular` | 43 tools | Registers each atomic tool directly without a domain wrapper. |
 
 ### Default Compound Catalog (`WORD_MCP_TOOLS=compound`)
 
@@ -102,12 +102,14 @@ Outline inspection (`get_document_outline`) extracts paragraph previews and tabl
 
 ### Environment Variables
 
+All environment variables are normalized (whitespace-trimmed before fallback) and strictly validated at server startup (`create_server()`). Invalid settings fail fast with a diagnostic message on `stderr` so `stdout` MCP JSON-RPC framing is never corrupted.
+
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `WORD_MCP_DIRS` | `./documents` | Comma-separated allowed directories for reading, writing, listing, images, and PDF export across all path arguments (legacy fallback: `MCP_ALLOWED_DIRECTORIES`). |
-| `WORD_MCP_TOOLS` | `compound` | Tool surface mode: `compound` (9 tools) or `full` / `granular` (40 tools) (legacy fallback: `WORD_MCP_TOOL_MODE`). |
-| `WORD_MCP_LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) written strictly to `stderr`. |
-| `WORD_MCP_DEV_MODE` | `false` | Set `true` to default logging to `DEBUG` and emit full tracebacks to `stderr`. |
+| `WORD_MCP_DIRS` | `./documents` | Allowed directories for reading, writing, listing, images, and PDF export across all path arguments (legacy fallback: `MCP_ALLOWED_DIRECTORIES`). Supports a JSON array (`["/path/Acme, Inc", "/other"]`), an existing single directory path containing commas, the native OS path separator (`:` on POSIX, `;` on Windows), escaped commas (`\,`), or classic comma-separated paths. Startup rejects file paths or explicit empty lists with `ConfigurationError` and logs a warning to `stderr` if a directory does not exist yet. |
+| `WORD_MCP_TOOLS` | `compound` | Tool surface mode: `compound` (9 tools) or `full` / `granular` (43 tools) (legacy fallback: `WORD_MCP_TOOL_MODE`). Whitespace-only values fall back to `WORD_MCP_TOOL_MODE` or `compound`; unrecognized values fail startup. |
+| `WORD_MCP_LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING` / `WARN`, `ERROR`, `CRITICAL`) written strictly to `stderr`. Unrecognized values fail startup. |
+| `WORD_MCP_DEV_MODE` | `false` | Boolean flag accepting `1`, `true`, `yes`, `on` (enabled) or `0`, `false`, `no`, `off`, empty (disabled). Enables `DEBUG` default logging and full tracebacks on `stderr`; invalid values fail startup. |
 
 ---
 

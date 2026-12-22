@@ -84,3 +84,7 @@ WARP.md
 opencode.json
 skills-lock.json
 docs/superpowers/
+
+# Local document artifacts
+documents/
+*.protection
