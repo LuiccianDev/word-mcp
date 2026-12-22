@@ -339,11 +339,12 @@ Texto después del salto de página.
         with self.assertRaises(ValidationError):
             await batch_tools.batch_add_content.__wrapped__(elements=[], filename=None)
 
-    def test_render_elements_batch_invalid_table_style_falls_back_and_logs(
+    def test_render_elements_batch_invalid_table_style_fails_fast(
         self,
     ) -> None:
-        """Test unknown or mismatched table styles fall back to default style and log debug output."""
+        """Test unknown or mismatched table styles fail fast with ValidationError."""
         from word_mcp.core.batch import render_elements_batch
+        from word_mcp.exception import ValidationError
 
         doc = Document()
         elements = [
@@ -353,30 +354,27 @@ Texto después del salto de página.
                 "rows": [["1", "2"]],
                 "style": "NonExistentTableStyle",
             },
-            {
-                "type": "table",
-                "headers": ["Col C", "Col D"],
-                "rows": [["3", "4"]],
-                "style": "Normal",
-            },
         ]
 
-        with self.assertLogs("word_mcp.core.batch", level="DEBUG") as logs:
-            counts, total, _ = render_elements_batch(doc, elements)
+        with self.assertRaises(ValidationError) as ctx:
+            render_elements_batch(doc, elements)
+        self.assertIn("NonExistentTableStyle", str(ctx.exception))
+        self.assertEqual(len(doc.tables), 0)
 
-        self.assertEqual(counts, {"table": 2})
-        self.assertEqual(total, 2)
-        self.assertEqual(len(doc.tables), 2)
-        self.assertEqual(doc.tables[0].rows[0].cells[0].text, "Col A")
-        self.assertEqual(doc.tables[1].rows[0].cells[0].text, "Col C")
-        self.assertTrue(
-            any("NonExistentTableStyle" in msg for msg in logs.output),
-            msg=f"Expected debug log for unknown table style, got: {logs.output}",
-        )
-        self.assertTrue(
-            any("Normal" in msg for msg in logs.output),
-            msg=f"Expected debug log for mismatched table style, got: {logs.output}",
-        )
+        with self.assertRaises(ValidationError) as ctx_type:
+            render_elements_batch(
+                doc,
+                [
+                    {
+                        "type": "table",
+                        "headers": ["Col C", "Col D"],
+                        "rows": [["3", "4"]],
+                        "style": "Normal",
+                    }
+                ],
+            )
+        self.assertIn("Normal", str(ctx_type.exception))
+        self.assertEqual(len(doc.tables), 0)
 
 
 if __name__ == "__main__":

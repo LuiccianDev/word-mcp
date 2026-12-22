@@ -19,6 +19,8 @@ from word_mcp.core import (
     create_style,
 )
 from word_mcp.core.document_context import document_context
+from word_mcp.core.formatting import _resolve_color
+from word_mcp.core.tables import validate_border_style, validate_table_shading
 from word_mcp.exception import DocumentProcessingError
 from word_mcp.models.response_models import (
     StyleResult,
@@ -46,6 +48,8 @@ async def format_text(
     s_pos = int(start_pos)
     e_pos = int(end_pos)
     f_size = int(font_size) if font_size is not None else None
+    if color is not None:
+        _resolve_color(color)
 
     with document_context(filename, mode="write") as doc:
         result = core_format_text(
@@ -124,7 +128,16 @@ async def format_table(
 ) -> dict[str, Any]:
     """Format a table with borders, shading, and structure."""
     t_index = int(table_index)
+    normalized_border: str | None = None
+    if border_style is not None:
+        normalized_border = validate_border_style(border_style)
 
+    table_shading: list[list[str | None]] | None = None
+    if shading is not None:
+        table_shading = [list(row) for row in shading]
+        validate_table_shading(table_shading)
+
+    shading_applied = False
     with document_context(filename, mode="write") as doc:
         if t_index < 0 or t_index >= len(doc.tables):
             raise IndexError(
@@ -132,13 +145,9 @@ async def format_table(
             )
 
         table = doc.tables[t_index]
-        table_shading: list[list[str | None]] | None = None
-        if shading is not None:
-            table_shading = [list(row) for row in shading]
-
         try:
             success = apply_table_style(
-                table, has_header_row or False, border_style, table_shading
+                table, has_header_row or False, normalized_border, table_shading
             )
         except (OSError, ValueError, KeyError) as exc:
             detail = str(exc).strip() or type(exc).__name__
@@ -149,14 +158,22 @@ async def format_table(
             raise DocumentProcessingError(
                 f"Failed to apply table style to table at index {t_index}"
             )
+        if table_shading is not None:
+            shading_applied = any(
+                bool(color)
+                for row_idx, row_colors in enumerate(table_shading)
+                if row_idx < len(table.rows)
+                for col_idx, color in enumerate(row_colors)
+                if col_idx < len(table.rows[row_idx].cells)
+            )
 
     return TableFormatResult(
         status="success",
         filename=filename,
         table_index=t_index,
         header_row_applied=has_header_row or False,
-        border_style=border_style,
-        shading_applied=shading is not None,
+        border_style=normalized_border,
+        shading_applied=shading_applied,
         message=f"Table at index {t_index} formatted successfully.",
     ).model_dump()
 

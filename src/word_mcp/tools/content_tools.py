@@ -20,7 +20,7 @@ from word_mcp.core import (
     core_delete_paragraph,
     core_find_and_replace_text,
 )
-from word_mcp.core.content import core_batch_edit
+from word_mcp.core.content import core_batch_edit, validate_heading_level
 from word_mcp.core.document_context import document_context
 from word_mcp.exception import ValidationError
 from word_mcp.models.response_models import (
@@ -42,15 +42,7 @@ from word_mcp.validation.document_validators import (
 
 def _validate_heading_level(level: int) -> int:
     """Validate and normalize heading level."""
-    try:
-        level_int = int(level)
-        if not 1 <= level_int <= 9:
-            raise ValueError(f"Heading level must be between 1 and 9, got {level_int}")
-        return level_int
-    except (ValueError, TypeError) as error:
-        raise ValidationError(
-            f"Invalid heading level: {level}. Must be an integer between 1 and 9."
-        ) from error
+    return validate_heading_level(level, param_name="heading level")
 
 
 @validate_docx_write("filename")
@@ -136,15 +128,18 @@ async def add_table_of_contents(
     filename: str, title: str = "Table of Contents", max_level: int = 3
 ) -> dict[str, Any]:
     """Add a table of contents to a Word document."""
+    validated_max_level = validate_heading_level(max_level, param_name="max_level")
     with document_context(filename, mode="write") as doc:
-        result = core_add_table_of_contents(doc, title=title, max_level=max_level)
+        result = core_add_table_of_contents(
+            doc, title=title, max_level=validated_max_level
+        )
 
     return TableOfContentsResult(
         status="success",
         filename=filename,
         title=title,
         entry_count=0,
-        max_level=max_level,
+        max_level=validated_max_level,
         message=result["message"],
     ).model_dump()
 

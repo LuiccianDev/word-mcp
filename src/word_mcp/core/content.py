@@ -8,6 +8,7 @@ import os
 from typing import Any
 
 from docx.document import Document as DocumentType
+from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -15,8 +16,46 @@ from docx.shared import Inches, Pt
 from docx.text.paragraph import Paragraph
 
 from word_mcp.core.styles import ensure_heading_style
+from word_mcp.exception import ValidationError
 from word_mcp.utils.document_utils import iter_unique_table_cells
 from word_mcp.validation.document_validators import validate_image_header
+
+
+def validate_heading_level(level: Any, param_name: str = "level") -> int:
+    """Validate that a heading/TOC level is an integer between 1 and 9."""
+    if isinstance(level, bool):
+        raise ValidationError(
+            f"Invalid {param_name}: {level!r}. Must be an integer between 1 and 9."
+        )
+    try:
+        level_int = int(level)
+    except (ValueError, TypeError) as error:
+        raise ValidationError(
+            f"Invalid {param_name}: {level!r}. Must be an integer between 1 and 9."
+        ) from error
+    if isinstance(level, float) and not level.is_integer():
+        raise ValidationError(
+            f"Invalid {param_name}: {level!r}. Must be an integer between 1 and 9."
+        )
+    if not 1 <= level_int <= 9:
+        raise ValidationError(
+            f"Invalid {param_name}: {level_int}. Must be an integer between 1 and 9."
+        )
+    return level_int
+
+
+def _validate_paragraph_style(doc: DocumentType, style: Any) -> str:
+    """Validate that a paragraph style exists in the document and is a paragraph style."""
+    if not isinstance(style, str) or style not in doc.styles:
+        raise ValidationError(
+            f"Paragraph style '{style}' does not exist in the document. "
+            "Specify an existing paragraph style such as 'Normal'."
+        )
+    if doc.styles[style].type != WD_STYLE_TYPE.PARAGRAPH:
+        raise ValidationError(
+            f"Style '{style}' has type {doc.styles[style].type.name}, expected PARAGRAPH."
+        )
+    return style
 
 
 def core_add_heading(doc: DocumentType, text: str, level: int = 1) -> dict[str, Any]:
@@ -58,20 +97,13 @@ def core_add_paragraph(
     Returns:
         dict: Details of the added paragraph.
     """
-    paragraph = doc.add_paragraph(text)
     style_applied = "Normal"
+    if style is not None:
+        style_applied = _validate_paragraph_style(doc, style)
 
-    if style:
-        try:
-            paragraph.style = style
-            style_applied = style
-        except KeyError:
-            paragraph.style = doc.styles["Normal"]
-            return {
-                "paragraph_text": text,
-                "style_applied": "Normal",
-                "style_requested_missing": style,
-            }
+    paragraph = doc.add_paragraph(text)
+    if style is not None:
+        paragraph.style = doc.styles[style_applied]
 
     return {"paragraph_text": text, "style_applied": style_applied}
 
@@ -149,7 +181,7 @@ def core_add_table_of_contents(
     Returns:
         dict: Details of the added TOC.
     """
-    level_clamped = min(max(int(max_level), 1), 9)
+    validated_level = validate_heading_level(max_level, param_name="max_level")
     paragraph = doc.add_paragraph()
     try:
         paragraph.style = doc.styles["TOC Heading"]
@@ -169,7 +201,7 @@ def core_add_table_of_contents(
 
     instrText = OxmlElement("w:instrText")  # noqa: N806
     instrText.set(qn("xml:space"), "preserve")
-    instrText.text = f'TOC \\o "1-{level_clamped}" \\h \\z \\u'
+    instrText.text = f'TOC \\o "1-{validated_level}" \\h \\z \\u'
 
     fldChar2 = OxmlElement("w:fldChar")  # noqa: N806
     fldChar2.set(qn("w:fldCharType"), "separate")
@@ -194,7 +226,7 @@ def core_add_table_of_contents(
 
     return {
         "title": title,
-        "max_level": level_clamped,
+        "max_level": validated_level,
         "message": "Table of Contents field added with automatic field update enabled.",
     }
 
@@ -310,6 +342,8 @@ def core_batch_edit(
             raise ValueError(
                 f"Operation 'replace_text' at index {idx} requires non-empty old_text"
             )
+        if op_name == "insert_after_paragraph" and entry.get("style") is not None:
+            _validate_paragraph_style(doc, entry["style"])
 
     paragraphs = doc.paragraphs
     details: list[dict[str, Any]] = []
@@ -358,11 +392,8 @@ def core_batch_edit(
             target_para._p.addnext(new_p)
             inserted = Paragraph(new_p, target_para._parent)
             inserted.text = str(entry["text"])
-            if entry.get("style"):
-                try:
-                    inserted.style = str(entry["style"])
-                except KeyError:
-                    inserted.style = doc.styles["Normal"]
+            if entry.get("style") is not None:
+                inserted.style = doc.styles[str(entry["style"])]
             paragraphs.insert(p_idx + 1, inserted)
             details.append({"op": op_name, "paragraph_index": p_idx})
 

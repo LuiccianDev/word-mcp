@@ -15,6 +15,7 @@ from docx.oxml.ns import qn
 from docx.table import Table, _Cell, _Row
 
 from word_mcp.core.styles import copy_run_formatting
+from word_mcp.exception import ValidationError
 
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,14 @@ logger = logging.getLogger(__name__)
 # Type aliases for better code readability
 CellBorderStyle = dict[str, str | bool | int]
 TableShading = list[list[str | None]]
+
+VALID_BORDER_STYLES: dict[str, str] = {
+    "none": "nil",
+    "single": "single",
+    "double": "double",
+    "thick": "thick",
+}
+HEX_COLOR_RE = re.compile(r"\A[0-9A-Fa-f]{6}\Z")
 
 MAX_TABLE_ROWS = 5_000
 MAX_TABLE_COLS = 100
@@ -100,6 +109,49 @@ def set_cell_border(cell: _Cell, **kwargs: str | bool | int) -> None:
             tc_borders.append(border_element)
 
 
+def validate_border_style(border_style: Any) -> str:
+    """Validate and normalize a table border style name."""
+    if not isinstance(border_style, str):
+        allowed = ", ".join(sorted(VALID_BORDER_STYLES))
+        raise ValidationError(
+            f"Invalid border_style {border_style!r}. Allowed values: {allowed}."
+        )
+    normalized = border_style.strip().lower()
+    if normalized not in VALID_BORDER_STYLES:
+        allowed = ", ".join(sorted(VALID_BORDER_STYLES))
+        raise ValidationError(
+            f"Invalid border_style '{border_style}'. Allowed values: {allowed}."
+        )
+    return normalized
+
+
+def validate_table_shading(shading: Any) -> None:
+    """Validate that every non-empty shading cell is a 6-digit hex color."""
+    if not isinstance(shading, list):
+        raise ValidationError(
+            "Invalid shading: expected a 2D list of 6-digit hex color strings."
+        )
+    for row_idx, row_colors in enumerate(shading):
+        if not isinstance(row_colors, list):
+            raise ValidationError(
+                f"Invalid shading at row {row_idx}: expected a list of hex color strings."
+            )
+        for col_idx, color in enumerate(row_colors):
+            if color is None or color == "":
+                continue
+            if not isinstance(color, str):
+                raise ValidationError(
+                    f"Invalid shading color {color!r} at row {row_idx}, col {col_idx}. "
+                    "Expected a 6-digit hex color (e.g., '#FF0000' or 'FF0000')."
+                )
+            cleaned_color = color[1:] if color.startswith("#") else color
+            if not HEX_COLOR_RE.match(cleaned_color):
+                raise ValidationError(
+                    f"Invalid shading color '{color}' at row {row_idx}, col {col_idx}. "
+                    "Expected a 6-digit hex color (e.g., '#FF0000' or 'FF0000')."
+                )
+
+
 def apply_table_style(
     table: Table,
     has_header_row: bool = False,
@@ -116,15 +168,24 @@ def apply_table_style(
 
     Returns:
         bool: True when formatting is applied successfully.
+
+    Raises:
+        ValidationError: If border_style or any non-empty shading color is invalid.
     """
+    normalized_border: str | None = None
+    if border_style is not None:
+        normalized_border = validate_border_style(border_style)
+    if shading is not None:
+        validate_table_shading(shading)
+
     rows = table.rows
     # Format header row if requested
     if has_header_row and len(rows) > 0:
         _format_header_row(next(iter(rows)))
 
     # Apply borders if specified
-    if border_style is not None:
-        _apply_border_style(table, border_style)
+    if normalized_border is not None:
+        _apply_border_style(table, normalized_border)
 
     # Apply cell shading if specified
     if shading is not None:
@@ -220,14 +281,8 @@ def _apply_border_style(table: Table, border_style: str) -> None:
         table: The table to apply borders to.
         border_style: The style of border to apply.
     """
-    border_map = {
-        "none": "nil",
-        "single": "single",
-        "double": "double",
-        "thick": "thick",
-    }
-
-    border_val = border_map.get(border_style.lower(), "single")
+    normalized = validate_border_style(border_style)
+    border_val = VALID_BORDER_STYLES[normalized]
 
     for row in table.rows:
         for cell in row.cells:
@@ -242,33 +297,32 @@ def _apply_border_style(table: Table, border_style: str) -> None:
             )
 
 
-def _apply_shading(table: Table, shading: TableShading) -> None:
-    """Apply cell-by-cell shading to a table.
+def _apply_shading(table: Table, shading: TableShading) -> int:
+    """Apply cell-by-cell shading to a table and return the count of shaded cells.
 
     Args:
         table: The table to apply shading to.
         shading: 2D list of color values (by row and column).
     """
+    validate_table_shading(shading)
+    shaded_count = 0
+
     for row, row_colors in zip(table.rows, shading):
         for cell, color in zip(row.cells, row_colors):
             if not color:
                 continue
 
-            cleaned_color = color.lstrip("#")
-            if not HEX_COLOR_RE.match(cleaned_color):
-                continue
+            cleaned_color = color[1:] if color.startswith("#") else color
+            tc_pr = cell._tc.get_or_add_tcPr()
+            existing_shd = tc_pr.find(qn("w:shd"))
+            if existing_shd is not None:
+                tc_pr.remove(existing_shd)
+            shading_elm = OxmlElement("w:shd")
+            shading_elm.set(qn("w:fill"), cleaned_color.upper())
+            tc_pr.append(shading_elm)
+            shaded_count += 1
 
-            try:
-                tc_pr = cell._tc.get_or_add_tcPr()
-                existing_shd = tc_pr.find(qn("w:shd"))
-                if existing_shd is not None:
-                    tc_pr.remove(existing_shd)
-                shading_elm = OxmlElement("w:shd")
-                shading_elm.set(qn("w:fill"), cleaned_color)
-                tc_pr.append(shading_elm)
-            except (ValueError, AttributeError):
-                # Skip invalid color formats or malformed XML
-                continue
+    return shaded_count
 
 
 def _apply_table_style(source_table: Table, target_table: Table) -> None:
