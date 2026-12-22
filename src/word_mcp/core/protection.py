@@ -28,7 +28,7 @@ from word_mcp.utils.security import resolve_sandboxed_path
 logger = logging.getLogger(__name__)
 
 PBKDF2_ALGORITHM = "sha256"
-PBKDF2_ITERATIONS = 100_000
+PBKDF2_ITERATIONS = 600_000
 MIN_PBKDF2_ITERATIONS = 100_000
 MAX_PBKDF2_ITERATIONS = 2_000_000
 MAX_METADATA_BYTES = 64 * 1024
@@ -225,7 +225,7 @@ def core_add_protection_info(
         _encrypt_docx_file(doc_path, raw_password)
         protection_data["true_encryption"] = True
 
-    with atomic_write_target(metadata_path) as meta_tmp:
+    with atomic_write_target(metadata_path, mode=0o600) as meta_tmp:
         with open(meta_tmp, "w", encoding="utf-8") as f:
             json.dump(protection_data, f, indent=2)
 

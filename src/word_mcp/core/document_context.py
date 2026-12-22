@@ -27,12 +27,15 @@ from word_mcp.validation.document_validators import _fast_check_ooxml_zip
 
 
 @contextmanager
-def atomic_write_target(target: str | Path) -> Iterator[Path]:
+def atomic_write_target(target: str | Path, mode: int | None = None) -> Iterator[Path]:
     """Stage writes to a same-directory temp file and replace atomically via os.replace.
 
     Creating the temp file in ``target_path.parent`` guarantees the rename stays on
     the same filesystem, and closing the OS descriptor before yielding avoids
     Windows file-locking errors during ``doc.save()`` or ``os.replace()``.
+
+    When ``mode`` is provided, ``os.chmod(tmp_path, mode)`` is applied before
+    ``os.replace`` instead of copying the existing target file's permissions.
     """
     target_path = Path(target)
     parent = target_path.parent
@@ -56,7 +59,10 @@ def atomic_write_target(target: str | Path) -> Iterator[Path]:
     tmp_path = Path(tmp_name)
     try:
         yield tmp_path
-        if target_path.exists():
+        if mode is not None:
+            with contextlib.suppress(OSError):
+                os.chmod(tmp_path, mode)
+        elif target_path.exists():
             with contextlib.suppress(OSError):
                 shutil.copymode(target_path, tmp_path)
         try:
