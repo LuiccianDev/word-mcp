@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import inspect
+import logging
 import types
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -22,7 +23,12 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import TypeAdapter, ValidationError as PydanticValidationError
+from pydantic import (
+    PydanticSchemaGenerationError,
+    PydanticUserError,
+    TypeAdapter,
+    ValidationError as PydanticValidationError,
+)
 
 from word_mcp.exception.exception_core import ValidationError as WordValidationError
 from word_mcp.tools import (
@@ -39,6 +45,8 @@ from word_mcp.validation.document_validators import (
     normalize_param_aliases,
 )
 
+
+logger = logging.getLogger(__name__)
 
 _ToolFn = Callable[..., Awaitable[dict[str, Any]]]
 _PARAM_ALIASES: dict[str, str] = dict(DEFAULT_PATH_ALIASES)
@@ -73,7 +81,12 @@ def _get_resolved_hints(handler: _ToolFn) -> dict[str, Any]:
     """Resolve type hints safely, falling back to raw annotations on failure."""
     try:
         return get_type_hints(handler)
-    except Exception:
+    except (NameError, TypeError, AttributeError) as exc:
+        logger.warning(
+            "Failed to resolve type hints for handler '%s'; falling back to raw annotations: %s",
+            getattr(handler, "__qualname__", repr(handler)),
+            exc,
+        )
         return {}
 
 
@@ -124,7 +137,18 @@ def _get_type_adapter(annotation: Any) -> TypeAdapter[Any] | None:
     if adapter is None:
         try:
             adapter = TypeAdapter(annotation)
-        except Exception:
+        except (
+            PydanticSchemaGenerationError,
+            PydanticUserError,
+            TypeError,
+            ValueError,
+            AttributeError,
+        ) as exc:
+            logger.warning(
+                "Failed to build TypeAdapter for annotation '%s'; skipping Pydantic validation: %s",
+                _format_type_name(annotation),
+                exc,
+            )
             return None
         _TYPE_ADAPTER_CACHE[annotation] = adapter
     return adapter

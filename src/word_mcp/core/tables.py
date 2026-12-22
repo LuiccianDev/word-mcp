@@ -5,6 +5,7 @@ This module provides functionality for working with tables in Word documents,
 including formatting borders, applying styles, and copying tables between documents.
 """
 
+import logging
 import re
 from typing import Any
 
@@ -14,6 +15,9 @@ from docx.oxml.ns import nsdecls, qn
 from docx.table import Table, _Cell, _Row
 
 from word_mcp.core.styles import copy_run_formatting
+
+
+logger = logging.getLogger(__name__)
 
 
 # Type aliases for better code readability
@@ -177,7 +181,13 @@ def core_add_table(
     validate_table_dimensions(rows, cols)
 
     table: Table = doc.add_table(rows=rows, cols=cols)
-    table.style = "Table Grid"
+    try:
+        table.style = "Table Grid"
+    except (KeyError, ValueError) as exc:
+        logger.warning(
+            "Table style 'Table Grid' is unavailable; keeping default table style: %s",
+            exc,
+        )
 
     if data:
         for i, row_data in enumerate(data):

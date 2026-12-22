@@ -177,8 +177,8 @@ def ensure_heading_style(
             font.name = settings.font_name
             font.bold = True
             font.size = settings.get_heading_size(level)
-        except Exception as e:
-            logger.warning("Failed to ensure %s style: %s", style_name, e)
+        except (KeyError, ValueError) as exc:
+            logger.warning("Failed to ensure %s style: %s", style_name, exc)
 
 
 def ensure_table_style(doc: Document) -> None:
@@ -192,8 +192,8 @@ def ensure_table_style(doc: Document) -> None:
     if style_name not in doc.styles:
         try:
             doc.styles.add_style(style_name, WD_STYLE_TYPE.TABLE)
-        except Exception as e:
-            logger.warning("Failed to create %s style: %s", style_name, e)
+        except (KeyError, ValueError) as exc:
+            logger.warning("Failed to create %s style: %s", style_name, exc)
 
 
 def create_style(
