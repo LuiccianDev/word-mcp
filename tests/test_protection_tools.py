@@ -13,10 +13,13 @@ from docx import Document
 from word_mcp.core.document_context import atomic_write_target
 from word_mcp.core.protection import (
     core_add_protection_info,
+    core_protect_document,
+    core_unprotect_document,
     core_verify_document_protection,
     hash_password,
     verify_password,
 )
+from word_mcp.exception import DocumentProcessingError, ValidationError
 from word_mcp.exception.unprotect import remove_protection_info
 from word_mcp.tools.protection_tools import add_restricted_editing
 
@@ -201,10 +204,10 @@ class TestSidecarRollback:
         metadata_file = tmp_path / "enc_rollback.protection"
 
         @contextmanager
-        def fail_on_sidecar(target):
+        def fail_on_sidecar(target, *args, **kwargs):
             if Path(target) == metadata_file:
                 raise OSError("disk full writing sidecar")
-            with real_atomic_write_target(target) as tmp_target:
+            with real_atomic_write_target(target, *args, **kwargs) as tmp_target:
                 yield tmp_target
 
         monkeypatch.setattr(prot_mod, "atomic_write_target", fail_on_sidecar)

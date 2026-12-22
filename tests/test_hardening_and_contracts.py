@@ -1003,7 +1003,7 @@ async def test_rejected_create_tools_leave_no_orphan_directories(
     )
     assert not (allowed_dir / "bad_img").exists()
 
-    # 4. convert_to_pdf on Linux when LibreOffice and docx2pdf both fail
+    # 4. convert_to_pdf on Linux when LibreOffice is missing
     pdf_nested_linux = allowed_dir / "pdf_fail_linux" / "deep" / "out.pdf"
     with (
         patch("platform.system", return_value="Linux"),
@@ -1011,28 +1011,27 @@ async def test_rejected_create_tools_leave_no_orphan_directories(
             "word_mcp.core.document.subprocess.run",
             side_effect=FileNotFoundError("libreoffice not found"),
         ),
-        patch(
-            "docx2pdf.convert",
-            side_effect=RuntimeError("docx2pdf unavailable"),
-        ),
     ):
         pdf_res = await document_tools.convert_to_pdf(
             str(inside_doc), str(pdf_nested_linux)
         )
-    _assert_canonical_error(pdf_res, error_type="document_processing", recoverable=True)
+    _assert_canonical_error(pdf_res, error_type="configuration", recoverable=False)
     assert not (allowed_dir / "pdf_fail_linux").exists()
 
-    # 5. convert_to_pdf on Windows when docx2pdf fails
+    # 5. convert_to_pdf on Windows when LibreOffice and Word bridge fail
     pdf_nested_win = allowed_dir / "pdf_fail_win" / "deep" / "out.pdf"
     with (
         patch("platform.system", return_value="Windows"),
-        patch("docx2pdf.convert", side_effect=RuntimeError("Word not installed")),
+        patch(
+            "word_mcp.core.document.subprocess.run",
+            side_effect=FileNotFoundError("converter not found"),
+        ),
     ):
         pdf_win_res = await document_tools.convert_to_pdf(
             str(inside_doc), str(pdf_nested_win)
         )
     _assert_canonical_error(
-        pdf_win_res, error_type="document_processing", recoverable=True
+        pdf_win_res, error_type="configuration", recoverable=False
     )
     assert not (allowed_dir / "pdf_fail_win").exists()
 
@@ -1773,6 +1772,7 @@ def test_create_document_copy_cleans_up_on_base_exception_and_file_operation_err
     from word_mcp.core import document_context as dc_mod
     from word_mcp.utils import document_utils
 
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
     src_path = tmp_path / "source.docx"
     dst_path = tmp_path / "dest.docx"
     Document().save(src_path)
@@ -1781,12 +1781,12 @@ def test_create_document_copy_cleans_up_on_base_exception_and_file_operation_err
     def interrupt_copy(src: str, dst: str) -> str:
         raise KeyboardInterrupt("cancelled copy")
 
-    monkeypatch.setattr(document_utils.shutil, "copy2", interrupt_copy)
-    with pytest.raises(KeyboardInterrupt, match="cancelled copy"):
-        document_utils.create_document_copy(str(src_path), str(dst_path))
+    with monkeypatch.context() as mp:
+        mp.setattr(document_utils.shutil, "copy2", interrupt_copy)
+        with pytest.raises(KeyboardInterrupt, match="cancelled copy"):
+            document_utils.create_document_copy(str(src_path), str(dst_path))
 
     assert [p.name for p in tmp_path.iterdir()] == ["source.docx"]
-    monkeypatch.undo()
 
     # PermissionError during os.replace is mapped to FileOperationError and returned as tuple.
     def locked_replace(
@@ -1797,6 +1797,6 @@ def test_create_document_copy_cleans_up_on_base_exception_and_file_operation_err
     monkeypatch.setattr(dc_mod.os, "replace", locked_replace)
     ok, msg, copied = document_utils.create_document_copy(str(src_path), str(dst_path))
     assert ok is False
-    assert "Failed to copy document:" in msg
+    assert "locked destination" in msg
     assert copied is None
     assert [p.name for p in tmp_path.iterdir()] == ["source.docx"]

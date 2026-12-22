@@ -319,8 +319,9 @@ def _convert_with_libreoffice(
 
     for cmd_name in _libreoffice_candidates(system):
         try:
+            staging_parent = output_dir if os.path.isdir(output_dir) else None
             with tempfile.TemporaryDirectory(
-                dir=output_dir, prefix=".word_mcp_pdf_"
+                dir=staging_parent, prefix=".word_mcp_pdf_"
             ) as staging_dir:
                 cmd = [
                     cmd_name,
@@ -349,7 +350,8 @@ def _convert_with_libreoffice(
                         "LibreOffice exited cleanly without producing a PDF output file."
                     )
 
-                os.replace(staged_pdf, output_filename)
+                with atomic_write_target(output_filename) as tmp_path:
+                    shutil.copy2(staged_pdf, str(tmp_path))
             return True, True, None
         except FileNotFoundError as exc:
             last_error = exc
