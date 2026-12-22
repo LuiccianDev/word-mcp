@@ -76,6 +76,25 @@ async def test_copy_document(temp_docx_file: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
+async def test_copy_document_default_destination_and_empty_string(
+    temp_docx_file: str, tmp_path: Path
+) -> None:
+    """Test copying with omitted destination derives *_copy.docx, while '' fails validation."""
+    empty_res = await document_tools.copy_document(temp_docx_file, "")
+    assert empty_res["status"] == "error"
+    assert empty_res["error_type"] == "validation"
+    expected_copy = tmp_path / "test_document_copy.docx"
+    assert not expected_copy.exists()
+
+    result = await document_tools.copy_document(temp_docx_file)
+    assert result["status"] == "success"
+    assert Path(result["destination_path"]).resolve() == expected_copy.resolve()
+    assert expected_copy.is_file()
+    copied_doc = Document(expected_copy)
+    assert [p.text for p in copied_doc.paragraphs] == ["This is a test document."]
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
 async def test_read_document_range_by_section_and_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

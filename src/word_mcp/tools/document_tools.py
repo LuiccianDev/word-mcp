@@ -182,7 +182,11 @@ async def list_available_documents(
     {
         "source_filename": PathRule(PathAccess.DOCX_READ),
         "destination_filename": PathRule(
-            PathAccess.DOCX_CREATE, required=False, default_ext=".docx"
+            PathAccess.DOCX_CREATE,
+            required=False,
+            default_ext=".docx",
+            fallback_from="source_filename",
+            fallback_stem_suffix="_copy",
         ),
     },
     operation="copy document",

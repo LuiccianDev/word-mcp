@@ -36,6 +36,7 @@ from word_mcp.exception import (
     FileOperationError,
 )
 from word_mcp.utils.document_utils import ensure_docx_extension
+from word_mcp.validation.document_validators import PathAccess, validate_path
 
 
 MAX_FIND_TEXT_MATCHES = 100
@@ -91,15 +92,24 @@ def core_copy_document(
     if not os.path.exists(source_filename):
         raise FileNotFoundError(f"Source document '{source_filename}' does not exist.")
 
-    if destination_filename:
-        dest_path = ensure_docx_extension(destination_filename)
+    if destination_filename is not None:
+        raw_dest = destination_filename
     else:
         base, ext = os.path.splitext(source_filename)
-        dest_path = f"{base}_copy{ext}"
+        raw_dest = f"{base}_copy{ext}"
 
-    with atomic_write_target(dest_path) as tmp_path:
+    validated_dest = str(
+        validate_path(
+            raw_dest,
+            PathAccess.DOCX_CREATE,
+            param_name="destination_filename",
+            default_ext=".docx",
+        )
+    )
+
+    with atomic_write_target(validated_dest) as tmp_path:
         shutil.copy2(source_filename, str(tmp_path))
-    return dest_path
+    return validated_dest
 
 
 def _copy_paragraph_preserving_runs(
