@@ -36,6 +36,14 @@ def _extract_ci_python_matrix(workflow_text: str) -> list[str]:
     if block_match:
         return VERSION_TOKEN_RE.findall(block_match.group(1))
 
+    include_matches = re.findall(
+        r"^\s+python-version:\s*[\"']?(3\.\d+)[\"']?\s*$",
+        workflow_text,
+        flags=re.MULTILINE,
+    )
+    if include_matches:
+        return sorted(set(include_matches), key=lambda v: tuple(int(p) for p in v.split(".")))
+
     raise AssertionError("Could not locate matrix.python-version in CI workflow")
 
 
