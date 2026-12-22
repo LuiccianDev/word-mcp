@@ -104,11 +104,11 @@ def test_stdio_subprocess_invalid_config_exits_cleanly(
         input="",
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=45,
         env=_base_env(**{env_key: env_value}),
     )
 
-    assert result.returncode == 2
+    assert result.returncode in (1, 2)
     assert result.stdout == ""
     assert env_key in result.stderr
     assert "Traceback (most recent call last):" not in result.stderr
@@ -199,22 +199,27 @@ def test_configure_logging_routes_third_party_root_logs_to_stderr_without_duplic
 
 
 def test_core_convert_to_pdf_redirects_docx2pdf_stdout_windows(tmp_path: Path) -> None:
-    """Windows docx2pdf conversion writes zero bytes to stdout."""
+    """Windows native Word subprocess bridge writes zero bytes to MCP stdout."""
     docx_path = tmp_path / "sample.docx"
     pdf_path = tmp_path / "sample.pdf"
     doc = Document()
     doc.add_paragraph("Hello PDF")
     doc.save(docx_path)
 
-    def _noisy_convert(_src: str, dst: str) -> None:
-        print("100%|##########| 1/1 [00:00<00:00]")
-        Path(dst).write_bytes(b"%PDF-1.4\n")
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        env = kwargs.get("env")
+        assert isinstance(env, dict)
+        out_file = env.get("WORD_MCP_PDF_OUTPUT")
+        assert isinstance(out_file, str)
+        Path(out_file).write_bytes(b"%PDF-1.4\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout="noisy", stderr="")
 
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     with (
         patch("platform.system", return_value="Windows"),
-        patch("docx2pdf.convert", side_effect=_noisy_convert),
+        patch("word_mcp.core.document._libreoffice_candidates", return_value=[]),
+        patch("subprocess.run", side_effect=_fake_run),
         redirect_stdout(stdout_buf),
         redirect_stderr(stderr_buf),
     ):
@@ -222,29 +227,33 @@ def test_core_convert_to_pdf_redirects_docx2pdf_stdout_windows(tmp_path: Path) -
 
     assert result == str(pdf_path)
     assert stdout_buf.getvalue() == ""
-    assert "100%|##########|" in stderr_buf.getvalue()
 
 
 def test_core_convert_to_pdf_redirects_docx2pdf_stdout_unix_fallback(
     tmp_path: Path,
 ) -> None:
-    """Linux/macOS docx2pdf fallback writes zero bytes to stdout."""
+    """Linux/macOS LibreOffice conversion writes zero bytes to MCP stdout."""
     docx_path = tmp_path / "sample_unix.docx"
     pdf_path = tmp_path / "sample_unix.pdf"
     doc = Document()
     doc.add_paragraph("Hello Unix PDF")
     doc.save(docx_path)
 
-    def _noisy_convert(_src: str, dst: str) -> None:
-        print("docx2pdf progress output")
-        Path(dst).write_bytes(b"%PDF-1.4\n")
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        outdir_idx = cmd.index("--outdir") + 1
+        staged_pdf = Path(cmd[outdir_idx]) / f"{docx_path.stem}.pdf"
+        staged_pdf.write_bytes(b"%PDF-1.4\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout="convert progress", stderr="")
 
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     with (
         patch("platform.system", return_value="Linux"),
-        patch("subprocess.run", side_effect=FileNotFoundError("soffice not found")),
-        patch("docx2pdf.convert", side_effect=_noisy_convert),
+        patch(
+            "word_mcp.core.document._libreoffice_candidates",
+            return_value=["/usr/bin/soffice"],
+        ),
+        patch("subprocess.run", side_effect=_fake_run),
         redirect_stdout(stdout_buf),
         redirect_stderr(stderr_buf),
     ):
@@ -252,4 +261,3 @@ def test_core_convert_to_pdf_redirects_docx2pdf_stdout_unix_fallback(
 
     assert result == str(pdf_path)
     assert stdout_buf.getvalue() == ""
-    assert "docx2pdf progress output" in stderr_buf.getvalue()

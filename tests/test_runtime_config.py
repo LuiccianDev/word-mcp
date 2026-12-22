@@ -128,7 +128,7 @@ class TestRuntimeConfig(unittest.TestCase):
         self.assertEqual(res["error_type"], "validation")
         self.assertIn("error_type=validation", output)
         self.assertIn("operation=add_paragraph", output)
-        self.assertIn("recoverable=False", output)
+        self.assertIn("recoverable=True", output)
         self.assertIn("invalid paragraph index", output)
         self.assertNotIn("Traceback (most recent call last):", output)
 

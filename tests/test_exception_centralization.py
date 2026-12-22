@@ -69,7 +69,7 @@ class TestExceptionTool:
         """Test get_error_info with ValidationError."""
         error_info = ExceptionTool.get_error_info(ValidationError("invalid"))
         assert error_info["error_type"] == "validation"
-        assert error_info["recoverable"] is True
+        assert error_info["recoverable"] is False
 
     def test_get_error_info_file_operation_error(self):
         """Test get_error_info with FileOperationError."""
@@ -270,7 +270,7 @@ def test_known_mapped_exceptions_preserve_error_type_and_recoverable():
     expected = [
         (SecurityError("denied"), "security_violation", False),
         (DocumentProcessingError("corrupt"), "document_processing", True),
-        (ValidationError("bad"), "validation", True),
+        (ValidationError("bad"), "validation", False),
         (FileOperationError("io"), "file_operation", True),
         (StyleError("style"), "style", True),
         (ConfigurationError("cfg"), "configuration", False),
@@ -395,6 +395,10 @@ class TestNarrowedHandlerWarnings:
                     raise KeyError("no style with name 'Table Grid'")
                 self._inner.style = value
 
+            @property
+            def rows(self) -> Any:
+                return self._inner.rows
+
             def cell(self, row_idx: int, col_idx: int) -> Any:
                 return self._inner.cell(row_idx, col_idx)
 
@@ -437,6 +441,8 @@ class TestNarrowedHandlerWarnings:
 # into canonical OperationError payloads or (False, reason) status tuples.
 _APPROVED_BROAD_HANDLERS: set[tuple[str, str]] = {
     ("core/protection.py", "remove_protection_info"),
+    ("server.py", "on_call_tool"),
+    ("utils/path_redaction.py", "filter"),
     ("validation/document_validators.py", "_check_file_writeable"),
     ("validation/document_validators.py", "_validate_docx_path"),
     ("validation/document_validators.py", "async_wrapper"),

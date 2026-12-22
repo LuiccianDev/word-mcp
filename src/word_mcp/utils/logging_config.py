@@ -71,9 +71,9 @@ def flush_logging_handlers() -> None:
         for handler in list(target.handlers):
             try:
                 handler.flush()
-            except Exception:
-                pass
+            except (OSError, ValueError):
+                continue
     try:
         sys.stderr.flush()
-    except Exception:
-        pass
+    except (OSError, ValueError):
+        return

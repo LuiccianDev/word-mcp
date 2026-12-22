@@ -210,7 +210,7 @@ async def test_search_and_replace_suggestion_respects_tool_mode(
     )
     assert res_compound["status"] == "error"
     assert res_compound["error_type"] == "validation"
-    assert res_compound["recoverable"] is True
+    assert res_compound["recoverable"] is False
     assert "word_document" in res_compound["suggestion"]
     assert "find_text" in res_compound["suggestion"]
     assert "find_text_in_document" not in res_compound["suggestion"]
@@ -284,8 +284,8 @@ async def test_add_picture_unrecognized_image_returns_structured_error(
 
     result = await content_tools.add_picture(temp_docx_file, str(bad_image))
     assert result["status"] == "error"
-    assert result["error_type"] == "document_processing"
-    assert result["recoverable"] is True
+    assert result["error_type"] == "validation"
+    assert result["recoverable"] is False
     assert isinstance(result["message"], str) and result["message"].strip() != ""
     assert isinstance(result["suggestion"], str) and result["suggestion"].strip() != ""
 

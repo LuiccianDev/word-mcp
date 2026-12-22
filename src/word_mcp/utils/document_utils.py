@@ -47,7 +47,6 @@ def resolve_paragraph_style_name(
         return default_style_name
     return style_map.get(style_id, default_style_name)
 
-from word_mcp.core.document_context import atomic_write_target
 from word_mcp.exception import FileOperationError
 
 

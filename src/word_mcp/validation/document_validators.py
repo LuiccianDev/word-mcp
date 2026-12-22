@@ -330,6 +330,7 @@ def _validate_read_file(
     check_ooxml: bool | None = None,
 ) -> Path:
     """Validate preconditions for reading or modifying an existing file."""
+    label = redact_path(resolved)
     if not resolved.exists():
         suggestion = (
             _missing_docx_suggestion()

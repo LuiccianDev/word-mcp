@@ -185,7 +185,7 @@ class TestAllowedDirectoriesParsing:
 
         assert stdout_buf.getvalue() == ""
         assert "does not exist yet" in stderr_buf.getvalue()
-        assert str(missing_dir.resolve()) in stderr_buf.getvalue()
+        assert str(missing_dir.resolve()) not in stderr_buf.getvalue()
         assert not missing_dir.exists()
 
 
@@ -272,12 +272,12 @@ class TestListAvailableDocumentsResilience:
 
         monkeypatch.setenv("WORD_MCP_DIRS", f"{valid_dir}{os.pathsep}{unreadable_dir}")
 
-        real_listdir = os.listdir
+        real_scandir = os.scandir
 
-        def fake_listdir(path: str | os.PathLike[str]) -> list[str]:
+        def fake_scandir(path: str | os.PathLike[str]) -> Any:
             if Path(path).resolve() == unreadable_dir.resolve():
                 raise PermissionError(13, "Permission denied", str(path))
-            return real_listdir(path)
+            return real_scandir(path)
 
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
@@ -292,7 +292,7 @@ class TestListAvailableDocumentsResilience:
                     str(valid_dir.resolve()),
                 ],
             ),
-            patch("word_mcp.tools.document_tools.os.listdir", side_effect=fake_listdir),
+            patch("word_mcp.tools.document_tools.os.scandir", side_effect=fake_scandir),
         ):
             configure_logging("WARNING")
             result = await list_available_documents()

@@ -81,7 +81,7 @@ def test_validate_docx_path_wrong_extension_includes_hint(tmp_path: Path) -> Non
     txt.write_text("hello", encoding="utf-8")
     result = _validate_docx_path(str(txt))
     assert result is not None
-    _assert_operation_error(result, expected_type="validation", recoverable=True)
+    _assert_operation_error(result, expected_type="validation", recoverable=False)
     assert "not a .docx" in str(result["message"])
     assert "notes.txt" in str(result["message"])
     assert ".docx" in str(result["suggestion"])
@@ -163,10 +163,11 @@ async def test_validator_preflight_redacts_oserror_and_parent_paths(
     assert "sub/locked_zip.docx" in str(zip_err["message"])
     _assert_no_host_path_leak(zip_err, tmp_path)
 
-    missing_parent_target = tmp_path / "no_such_dir" / "draft.docx"
+    blocker_file = tmp_path / "no_such_dir"
+    blocker_file.write_text("not a dir", encoding="utf-8")
+    missing_parent_target = blocker_file / "draft.docx"
     ok, err_msg = dv._check_file_writeable(missing_parent_target)
     assert ok is False
-    assert "does not exist" in err_msg
     assert str(tmp_path) not in err_msg
     assert "no_such_dir" in err_msg
 

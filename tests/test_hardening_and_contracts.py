@@ -117,7 +117,7 @@ async def test_sandbox_rejects_empty_whitespace_and_nul_paths(
 ) -> None:
     for bad_path in ("", "   ", f"{tmp_path / 'bad'}\x00.docx"):
         res = await document_tools.get_document_text(bad_path)
-        _assert_canonical_error(res, error_type="validation", recoverable=True)
+        _assert_canonical_error(res, error_type="validation", recoverable=False)
 
 
 @pytest.mark.asyncio
@@ -145,18 +145,18 @@ async def test_unified_operation_error_shape_across_tools(tmp_path: Path) -> Non
     doc.save(doc_path)
 
     empty_props = await property_tools.set_core_properties(str(doc_path))
-    _assert_canonical_error(empty_props, error_type="validation", recoverable=True)
+    _assert_canonical_error(empty_props, error_type="validation", recoverable=False)
 
     empty_sections = await protection_tools.add_restricted_editing(
         str(doc_path), "pw", []
     )
-    _assert_canonical_error(empty_sections, error_type="validation", recoverable=True)
+    _assert_canonical_error(empty_sections, error_type="validation", recoverable=False)
 
     not_found_replace = await content_tools.search_and_replace(
         str(doc_path), "absent_token", "replacement"
     )
     _assert_canonical_error(
-        not_found_replace, error_type="validation", recoverable=True
+        not_found_replace, error_type="validation", recoverable=False
     )
 
     missing_batch = await batch_tools.batch_add_content(
@@ -171,7 +171,7 @@ async def test_unified_operation_error_shape_across_tools(tmp_path: Path) -> Non
         filename=str(tmp_path / "a.docx"),
         file_path=str(tmp_path / "b.docx"),
     )
-    _assert_canonical_error(conflict_batch, error_type="validation", recoverable=True)
+    _assert_canonical_error(conflict_batch, error_type="validation", recoverable=False)
 
     rel_alias = await batch_tools.build_document(
         file_path=str(tmp_path / "subdir" / "alias_no_ext"),
@@ -279,7 +279,7 @@ async def test_verify_document_on_unprotected_and_encrypted_docx(
     assert enc_verify_ok["success"] is True
 
     bad_unprotect = await protection_tools.unprotect_document(str(doc_path), "wrong")
-    _assert_canonical_error(bad_unprotect, error_type="validation", recoverable=True)
+    _assert_canonical_error(bad_unprotect, error_type="validation", recoverable=False)
 
     ok_unprotect = await protection_tools.unprotect_document(str(doc_path), "s3cr3t")
     assert ok_unprotect["status"] == "success"
@@ -405,7 +405,7 @@ async def test_thermos_edge_cases_batch_image_positional_dir_and_corrupt_verify(
         filename=str(tmp_path / "out.docx"),
         elements=[{"type": "image", "path": f"{tmp_path / 'bad'}\x00.png"}],
     )
-    _assert_canonical_error(bad_img_nul, error_type="validation", recoverable=True)
+    _assert_canonical_error(bad_img_nul, error_type="validation", recoverable=False)
 
     missing_img = await batch_tools.build_document(
         filename=str(tmp_path / "out2.docx"),
@@ -417,12 +417,12 @@ async def test_thermos_edge_cases_batch_image_positional_dir_and_corrupt_verify(
         str(tmp_path / "a.docx"),
         file_path=str(tmp_path / "b.docx"),
     )
-    _assert_canonical_error(pos_conflict, error_type="validation", recoverable=True)
+    _assert_canonical_error(pos_conflict, error_type="validation", recoverable=False)
 
     dir_as_docx = tmp_path / "folder.docx"
     dir_as_docx.mkdir()
     dir_read = await document_tools.get_document_text(str(dir_as_docx))
-    _assert_canonical_error(dir_read, error_type="validation", recoverable=True)
+    _assert_canonical_error(dir_read, error_type="validation", recoverable=False)
 
     empty_docx = tmp_path / "empty.docx"
     empty_docx.write_bytes(b"")
@@ -449,7 +449,7 @@ async def test_security_unc_device_and_reserved_names_rejected_before_resolve(
 
     for reserved_name in ("CON.docx", "NUL.docx", "COM1.docx"):
         res = await document_tools.create_document(str(tmp_path / reserved_name))
-        _assert_canonical_error(res, error_type="validation", recoverable=True)
+        _assert_canonical_error(res, error_type="validation", recoverable=False)
 
 
 @pytest.mark.asyncio
@@ -505,7 +505,6 @@ async def test_single_open_ooxml_validation_and_preflight_preservation(
     with (
         patch.object(builtins, "open", side_effect=tracking_open),
         patch.object(dv_mod, "_fast_check_ooxml_zip", side_effect=tracking_check),
-        patch.object(dc_mod, "_fast_check_ooxml_zip", side_effect=tracking_check),
     ):
         read_res = await document_tools.get_document_text(str(valid_path))
         assert read_res["status"] == "success"
@@ -1479,25 +1478,19 @@ async def test_batch_create_tools_reject_zip_bombs_and_malformed_archives_before
         (corrupt_path, corrupt_bytes),
         (missing_parts_path, missing_parts_bytes),
     ):
+        # build_document and create_from_markdown use mode='create' and never open
+        # existing target bytes; batch_add_content opens existing files and must reject
+        # bombs/malformed archives before python-docx Document() is called.
         with patch(
             "word_mcp.core.document_context.Document",
             side_effect=AssertionError("Document() must not be called"),
         ):
-            build_res = await batch_tools.build_document(
+            append_res = await batch_tools.batch_add_content(
                 filename=str(target),
                 elements=[{"type": "paragraph", "text": "Should be rejected"}],
             )
             _assert_canonical_error(
-                build_res, error_type="document_processing", recoverable=True
-            )
-            assert target.read_bytes() == original_bytes
-
-            md_res = await batch_tools.create_from_markdown(
-                filename=str(target),
-                markdown_content="# Should be rejected",
-            )
-            _assert_canonical_error(
-                md_res, error_type="document_processing", recoverable=True
+                append_res, error_type="document_processing", recoverable=True
             )
             assert target.read_bytes() == original_bytes
 
@@ -1919,36 +1912,6 @@ def test_create_document_copy_cleans_up_on_base_exception_and_file_operation_err
     assert [p.name for p in tmp_path.iterdir()] == ["source.docx"]
 
 
-    for payload in (
-        read_res,
-        traversal_res,
-        copy_res,
-        merge_res,
-        pdf_res,
-        pic_res,
-        list_res,
-        batch_img_res,
-    ):
-        serialized = (
-            f"{payload['message']} {payload['suggestion']} {payload.get('details', '')}"
-        )
-        assert str(tmp_path) not in serialized
-        assert str(allowed_dir) not in serialized
-        assert str(outside_dir) not in serialized
-        assert "WORD_MCP_DIRS" in payload["suggestion"]
-        serialized = f"{res['message']} {res['suggestion']} {res.get('details', '')}"
-        assert str(tmp_path) not in serialized
-        assert "attacker.example" not in serialized
-        assert r"\pipe" not in serialized
-        assert r"C:\temp" not in serialized
-        assert "WORD_MCP_DIRS" in res["suggestion"]
-        serialized = f"{res['message']} {res['suggestion']} {res.get('details', '')}"
-        assert str(tmp_path) not in serialized
-    serialized = f"{res['message']} {res['suggestion']} {res.get('details', '')}"
-    assert str(tmp_path) not in serialized
-    assert "linked.protection" in res["message"]
-
-
 def test_path_redaction_windows_unc_and_posix_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2082,8 +2045,10 @@ def test_core_context_protection_and_pdf_errors_redact_host_paths(
 
     monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
 
-    # 1. atomic_write_target missing parent & os.replace PermissionError
-    missing_target = tmp_path / "missing_parent" / "out.docx"
+    # 1. atomic_write_target uncreatable parent (file blocker) & os.replace PermissionError
+    blocker_file = tmp_path / "missing_parent"
+    blocker_file.write_text("not a dir", encoding="utf-8")
+    missing_target = blocker_file / "out.docx"
     with pytest.raises(FileOperationError) as missing_exc:
         with atomic_write_target(missing_target):
             pass

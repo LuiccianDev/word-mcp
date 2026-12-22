@@ -59,14 +59,9 @@ class ExceptionTool:
             "error_type": "document_processing",
             "recoverable": True,
         },
-        UnrecognizedImageError: {
-            "error_type": "document_processing",
-            "recoverable": True,
-            "default_message": "Unrecognized or unsupported image format.",
-        },
         ValidationError: {
             "error_type": "validation",
-            "recoverable": True,
+            "recoverable": False,
         },
         FileOperationError: {
             "error_type": "file_operation",

@@ -338,14 +338,18 @@ async def test_list_available_documents_lazy_resolution_on_500_files(
     # Temporary file and symlink must be skipped before resolution
     (tmp_path / "~$temp.docx").write_bytes(b"temp")
     symlink_target = tmp_path / "doc_0000.docx"
-    (tmp_path / "aaa_symlink.docx").symlink_to(symlink_target)
+    try:
+        (tmp_path / "aaa_symlink.docx").symlink_to(symlink_target)
+    except OSError:
+        # Windows without Developer Mode/admin cannot create symlinks; temp file still verifies skip.
+        pass
 
     original_resolve = document_tools.resolve_sandboxed_path
     resolve_calls: list[str] = []
 
-    def spy_resolve(path: str) -> Path:
+    def spy_resolve(path: str, **kwargs: object) -> Path:
         resolve_calls.append(path)
-        return original_resolve(path)
+        return original_resolve(path, **kwargs)
 
     monkeypatch.setattr(document_tools, "resolve_sandboxed_path", spy_resolve)
 
@@ -362,9 +366,11 @@ async def test_list_available_documents_lazy_resolution_on_500_files(
     }
     assert result["documents"][0]["name"] == "doc_0000.docx"
     assert result["documents"][-1]["name"] == "doc_0019.docx"
-    assert len(resolve_calls) == 20
+    docx_resolve_calls = [p for p in resolve_calls if p.lower().endswith(".docx")]
+    assert len(docx_resolve_calls) == 20
     assert all(
-        "aaa_symlink.docx" not in p and "~$temp.docx" not in p for p in resolve_calls
+        "aaa_symlink.docx" not in p and "~$temp.docx" not in p
+        for p in docx_resolve_calls
     )
 
 
