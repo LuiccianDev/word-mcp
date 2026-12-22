@@ -1291,3 +1291,160 @@ def test_create_document_copy_enforces_sandbox_and_supports_non_docx(
     assert path_link is None
     assert outside_target.read_bytes() == b"untouched"
     assert sorted(p.name for p in allowed_dir.iterdir()) == before_link_entries
+
+
+
+
+def _write_high_ratio_ooxml_bomb(path: Path) -> None:
+    """Create a structurally valid .docx containing a >100x compression ratio entry."""
+    import zipfile
+
+    base_path = path.with_suffix(".seed.docx")
+    Document().save(base_path)
+    with (
+        zipfile.ZipFile(base_path, "r") as src,
+        zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as dst,
+    ):
+        for item in src.infolist():
+            dst.writestr(item, src.read(item.filename))
+        dst.writestr("word/media/bomb.bin", b"A" * (2 * 1024 * 1024))
+    base_path.unlink()
+
+
+def test_document_context_enforces_ooxml_preflight_in_read_and_write_modes(
+    tmp_path: Path,
+) -> None:
+    from word_mcp.exception import DocumentProcessingError
+
+    bomb_path = tmp_path / "bomb.docx"
+    _write_high_ratio_ooxml_bomb(bomb_path)
+
+    corrupt_path = tmp_path / "corrupt.docx"
+    corrupt_path.write_bytes(b"not-a-zip-archive")
+
+    for target in (bomb_path, corrupt_path):
+        for mode in ("read", "write"):
+            with patch(
+                "word_mcp.core.document_context.Document",
+                side_effect=AssertionError("Document() must not be called"),
+            ):
+                with pytest.raises(DocumentProcessingError):
+                    with document_context(target, mode=mode):
+                        pass
+
+
+@pytest.mark.asyncio
+async def test_batch_create_tools_reject_zip_bombs_and_malformed_archives_before_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    bomb_path = tmp_path / "valid_bomb.docx"
+    _write_high_ratio_ooxml_bomb(bomb_path)
+    bomb_bytes = bomb_path.read_bytes()
+
+    corrupt_path = tmp_path / "corrupt.docx"
+    corrupt_bytes = b"not-a-docx-at-all"
+    corrupt_path.write_bytes(corrupt_bytes)
+
+    missing_parts_path = tmp_path / "missing_parts.docx"
+    with zipfile.ZipFile(missing_parts_path, "w") as zf:
+        zf.writestr("notes.txt", "missing ooxml parts")
+    missing_parts_bytes = missing_parts_path.read_bytes()
+
+    for target, original_bytes in (
+        (bomb_path, bomb_bytes),
+        (corrupt_path, corrupt_bytes),
+        (missing_parts_path, missing_parts_bytes),
+    ):
+        with patch(
+            "word_mcp.core.document_context.Document",
+            side_effect=AssertionError("Document() must not be called"),
+        ):
+            build_res = await batch_tools.build_document(
+                filename=str(target),
+                elements=[{"type": "paragraph", "text": "Should be rejected"}],
+            )
+            _assert_canonical_error(
+                build_res, error_type="document_processing", recoverable=True
+            )
+            assert target.read_bytes() == original_bytes
+
+            md_res = await batch_tools.create_from_markdown(
+                filename=str(target),
+                markdown_content="# Should be rejected",
+            )
+            _assert_canonical_error(
+                md_res, error_type="document_processing", recoverable=True
+            )
+            assert target.read_bytes() == original_bytes
+
+    # Non-existent targets and valid existing .docx files continue to succeed
+    new_build = tmp_path / "new_build.docx"
+    res_new_build = await batch_tools.build_document(
+        filename=str(new_build),
+        elements=[{"type": "paragraph", "text": "Initial paragraph"}],
+    )
+    assert res_new_build["status"] == "success"
+    assert res_new_build["total_elements"] == 1
+    assert res_new_build["filename"] == str(new_build)
+
+    res_existing_build = await batch_tools.build_document(
+        filename=str(new_build),
+        elements=[{"type": "paragraph", "text": "Appended paragraph"}],
+    )
+    assert res_existing_build["status"] == "success"
+    assert res_existing_build["total_elements"] == 1
+
+    new_md = tmp_path / "new_md.docx"
+    res_new_md = await batch_tools.create_from_markdown(
+        filename=str(new_md),
+        markdown_content="# First Heading",
+    )
+    assert res_new_md["status"] == "success"
+    assert res_new_md["total_elements"] >= 1
+
+    res_existing_md = await batch_tools.create_from_markdown(
+        filename=str(new_md),
+        markdown_content="## Second Heading",
+    )
+    assert res_existing_md["status"] == "success"
+    assert res_existing_md["total_elements"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_overwrite_tools_replace_corrupt_targets_without_ooxml_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    source_doc = tmp_path / "source.docx"
+    doc = Document()
+    doc.add_paragraph("Valid source content")
+    doc.save(source_doc)
+
+    corrupt_create = tmp_path / "corrupt_create.docx"
+    corrupt_create.write_bytes(b"corrupt-bytes")
+    create_res = await document_tools.create_document(str(corrupt_create))
+    assert create_res["status"] == "success"
+    assert Document(corrupt_create) is not None
+
+    corrupt_copy = tmp_path / "corrupt_copy.docx"
+    corrupt_copy.write_bytes(b"corrupt-bytes")
+    copy_res = await document_tools.copy_document(str(source_doc), str(corrupt_copy))
+    assert copy_res["status"] == "success"
+    assert [p.text for p in Document(corrupt_copy).paragraphs] == [
+        "Valid source content"
+    ]
+
+    corrupt_merge = tmp_path / "corrupt_merge.docx"
+    corrupt_merge.write_bytes(b"corrupt-bytes")
+    merge_res = await document_tools.merge_documents(
+        str(corrupt_merge), [str(source_doc)]
+    )
+    assert merge_res["status"] == "success"
+    assert "Valid source content" in [
+        p.text for p in Document(corrupt_merge).paragraphs
+    ]

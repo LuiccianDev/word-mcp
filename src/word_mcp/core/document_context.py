@@ -23,6 +23,7 @@ from word_mcp.exception import (
     FileOperationError,
     ValidationError,
 )
+from word_mcp.validation.document_validators import _fast_check_ooxml_zip
 
 
 @contextmanager
@@ -84,6 +85,7 @@ def document_context(
 
     try:
         if os.path.exists(target):
+            _fast_check_ooxml_zip(Path(target))
             doc = Document(target)
         else:
             doc = Document()
@@ -96,7 +98,12 @@ def document_context(
 
     except PackageNotFoundError as exc:
         raise DocumentProcessingError(f"Invalid Word document: {target}") from exc
-    except (FileNotFoundError, PermissionError, FileOperationError):
+    except (
+        DocumentProcessingError,
+        FileNotFoundError,
+        PermissionError,
+        FileOperationError,
+    ):
         raise
     except OSError as error:
         raise FileOperationError(f"File system error: {error}") from error
