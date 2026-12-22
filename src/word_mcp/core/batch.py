@@ -621,22 +621,18 @@ def render_element(
                 exc,
             )
 
-        current_row = 0
+        row_iter = iter(table.rows)
         if headers:
-            hdr_cells = table.rows[0].cells
-            for idx, h_text in enumerate(headers[:total_cols]):
-                hdr_cells[idx].text = str(h_text)
-                for run in hdr_cells[idx].paragraphs[0].runs:
-                    run.bold = True
-            current_row = 1
+            header_row = next(row_iter, None)
+            if header_row is not None:
+                for cell, h_text in zip(header_row.cells, headers[:total_cols]):
+                    cell.text = str(h_text)
+                    for run in cell.paragraphs[0].runs:
+                        run.bold = True
 
-        for r_data in rows_data:
-            if current_row >= len(table.rows):
-                break
-            row_cells = table.rows[current_row].cells
-            for c_idx, cell_value in enumerate(r_data[:total_cols]):
-                row_cells[c_idx].text = str(cell_value)
-            current_row += 1
+        for row, r_data in zip(row_iter, rows_data):
+            for cell, cell_value in zip(row.cells, r_data[:total_cols]):
+                cell.text = str(cell_value)
 
         # Add empty spacing paragraph after table
         space_p = doc.add_paragraph()
