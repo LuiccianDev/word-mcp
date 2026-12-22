@@ -32,18 +32,9 @@ def main() -> None:
     """Main CLI entry point."""
     parse_args(sys.argv[1:])
 
-    from word_mcp.exception import ConfigurationError
-    from word_mcp.server import create_server
+    from word_mcp.server import run_stdio_server
 
-    try:
-        mcp = create_server()
-    except ConfigurationError as exc:
-        print(f"Configuration error: {exc}", file=sys.stderr)
-        if exc.suggestion:
-            print(f"Suggestion: {exc.suggestion}", file=sys.stderr)
-        sys.exit(1)
-
-    mcp.run(transport="stdio")
+    run_stdio_server()
 
 
 if __name__ == "__main__":
