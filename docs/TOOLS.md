@@ -49,7 +49,7 @@ These high-performance tools generate or modify documents in **1 single MCP call
 ### `build_document`
 
 ```python
-build_document(filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, orientation: str | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[dict[str, typing.Any]] | None = None, page_size: str | None = None) -> dict[str, typing.Any]
+build_document(filename: str, title: str | None = None, author: str | None = None, preset: Optional[Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact']] = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, orientation: Optional[Literal['portrait', 'landscape']] = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[typing.Annotated[word_mcp.models.input_models.HeadingElement | word_mcp.models.input_models.ParagraphElement | word_mcp.models.input_models.TableElement | word_mcp.models.input_models.BulletListElement | word_mcp.models.input_models.NumberedListElement | word_mcp.models.input_models.PageBreakElement | word_mcp.models.input_models.CalloutElement | word_mcp.models.input_models.ImageElement | word_mcp.models.input_models.TocElement | word_mcp.models.input_models.ReferencesElement | word_mcp.models.input_models.TitleBlockElement, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] | None = None, page_size: Optional[Literal['letter', 'a4', 'legal', 'a5']] = None) -> dict[str, typing.Any]
 ```
 
 Build a complete, professionally styled Word document in a single tool call with typography, margins, headers, footers, page numbers, headings, paragraphs, and tables.
@@ -91,7 +91,7 @@ Build a complete, professionally styled Word document in a single tool call with
 ### `create_from_markdown`
 
 ```python
-create_from_markdown(markdown_content: str, filename: str | None = None, file_path: str | None = None, title: str | None = None, author: str | None = None, preset: str | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: dict[str, float] | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: str | None = None) -> dict[str, typing.Any]
+create_from_markdown(markdown_content: str, filename: str, title: str | None = None, author: str | None = None, preset: Optional[Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact']] = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: Optional[Literal['letter', 'a4', 'legal', 'a5']] = None) -> dict[str, typing.Any]
 ```
 
 Quickly draft and format a Word document from structured markdown text in a single pass.
@@ -123,7 +123,7 @@ Quickly draft and format a Word document from structured markdown text in a sing
 ### `batch_add_content`
 
 ```python
-batch_add_content(elements: list[dict[str, typing.Any]], filename: str | None = None, file_path: str | None = None) -> dict[str, typing.Any]
+batch_add_content(elements: list[typing.Annotated[word_mcp.models.input_models.HeadingElement | word_mcp.models.input_models.ParagraphElement | word_mcp.models.input_models.TableElement | word_mcp.models.input_models.BulletListElement | word_mcp.models.input_models.NumberedListElement | word_mcp.models.input_models.PageBreakElement | word_mcp.models.input_models.CalloutElement | word_mcp.models.input_models.ImageElement | word_mcp.models.input_models.TocElement | word_mcp.models.input_models.ReferencesElement | word_mcp.models.input_models.TitleBlockElement, FieldInfo(annotation=NoneType, required=True, discriminator='type')]], filename: str) -> dict[str, typing.Any]
 ```
 
 Append multiple structured elements (headings, paragraphs, tables, lists) to an existing Word document in 1 call without reloading between steps.
@@ -183,7 +183,7 @@ Create a copy of an existing Word document.
 ### `get_document_info`
 
 ```python
-get_document_info(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_info(filename: str, response_format: Literal['markdown', 'json'] = 'markdown') -> dict[str, typing.Any]
 ```
 
 Get metadata and properties of a Word document.
@@ -202,7 +202,7 @@ Get metadata and properties of a Word document.
 ### `get_document_text`
 
 ```python
-get_document_text(filename: str, response_format: str = 'markdown', max_chars: int = 20000, offset: int = 0) -> dict[str, typing.Any]
+get_document_text(filename: str, response_format: Literal['markdown', 'json'] = 'markdown', max_chars: int = 20000, offset: int = 0) -> dict[str, typing.Any]
 ```
 
 Extract text from a Word document with optional character pagination.
@@ -223,7 +223,7 @@ Extract text from a Word document with optional character pagination.
 ### `get_document_outline`
 
 ```python
-get_document_outline(filename: str, response_format: str = 'markdown', max_paragraphs: int = 100, offset: int = 0, headings_only: bool = False) -> dict[str, typing.Any]
+get_document_outline(filename: str, response_format: Literal['markdown', 'json'] = 'markdown', max_paragraphs: int = 100, offset: int = 0, headings_only: bool = False) -> dict[str, typing.Any]
 ```
 
 Get the structure/outline of a Word document including paginated paragraphs and tables.
@@ -245,7 +245,7 @@ Get the structure/outline of a Word document including paginated paragraphs and 
 ### `list_available_documents`
 
 ```python
-list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20, response_format: str = 'markdown') -> dict[str, typing.Any]
+list_available_documents(directory: str | None = None, page: int = 1, page_size: int = 20, response_format: Literal['markdown', 'json'] = 'markdown') -> dict[str, typing.Any]
 ```
 
 List all .docx files in the specified or allowed directories with pagination support. Only top-level `.docx` files in allowed directories are scanned.
@@ -270,7 +270,7 @@ List all .docx files in the specified or allowed directories with pagination sup
 ### `merge_documents`
 
 ```python
-merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True, response_format: str = 'markdown') -> dict[str, typing.Any]
+merge_documents(target_filename: str, source_filenames: list[str], add_page_breaks: bool = True, response_format: Literal['markdown', 'json'] = 'markdown') -> dict[str, typing.Any]
 ```
 
 Merge multiple Word documents into a single document.
@@ -371,7 +371,7 @@ Add an image to a Word document.
 ### `add_table`
 
 ```python
-add_table(filename: str, rows: int, cols: int, data: list[list[typing.Any]] | None = None) -> dict[str, typing.Any]
+add_table(filename: str, rows: int, cols: int, data: list[list[str | int | float | bool | None]] | None = None) -> dict[str, typing.Any]
 ```
 
 Add a table to a Word document.
@@ -451,7 +451,7 @@ Search for text and replace all occurrences in a Word document.
 ### `batch_edit_document`
 
 ```python
-batch_edit_document(filename: str, operations: list[dict[str, typing.Any]]) -> dict[str, typing.Any]
+batch_edit_document(filename: str, operations: list[typing.Annotated[word_mcp.models.input_models.ReplaceTextOp | word_mcp.models.input_models.ReplaceParagraphOp | word_mcp.models.input_models.DeleteParagraphOp | word_mcp.models.input_models.InsertAfterParagraphOp, FieldInfo(annotation=NoneType, required=True, discriminator='op')]]) -> dict[str, typing.Any]
 ```
 
 Apply multiple content edit operations sequentially and atomically in a single document pass.
@@ -528,7 +528,7 @@ Create a custom style in a Word document.
 ### `format_table`
 
 ```python
-format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: str | None = None, shading: list[list[str]] | None = None) -> dict[str, typing.Any]
+format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: Optional[Literal['none', 'single', 'double', 'thick']] = None, shading: list[list[str]] | None = None) -> dict[str, typing.Any]
 ```
 
 Format a table with borders, shading, and structure options.
@@ -709,7 +709,7 @@ Convert all footnotes to endnotes in a Word document.
 ### `customize_footnote_style`
 
 ```python
-customize_footnote_style(filename: str, numbering_format: str = '1, 2, 3', start_number: int = 1, font_name: str | None = None, font_size: int | None = None) -> dict[str, typing.Any]
+customize_footnote_style(filename: str, numbering_format: Literal['1, 2, 3', 'i, ii, iii', 'a, b, c', '*, †, ‡'] = '1, 2, 3', start_number: int = 1, font_name: str | None = None, font_size: int | None = None) -> dict[str, typing.Any]
 ```
 
 Customize the appearance of footnotes in a Word document.
@@ -966,7 +966,7 @@ Set the core metadata properties of the document.
 ### `set_page_layout`
 
 ```python
-set_page_layout(filename: str, section_index: int = 0, orientation: str = 'portrait', page_size: str = 'letter') -> dict[str, typing.Any]
+set_page_layout(filename: str, section_index: int = 0, orientation: Literal['portrait', 'landscape'] = 'portrait', page_size: Literal['letter', 'a4', 'legal', 'a5'] = 'letter') -> dict[str, typing.Any]
 ```
 
 Set the page layout orientation (portrait or landscape) for a specific section.

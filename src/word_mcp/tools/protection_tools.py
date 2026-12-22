@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from word_mcp.core import (
     core_add_protection_info,
@@ -21,6 +23,11 @@ from word_mcp.core import (
 from word_mcp.core.document_context import document_context
 from word_mcp.core.protection import _resolve_metadata_path, _restore_docx_bytes
 from word_mcp.exception import ValidationError
+from word_mcp.models.input_models import (
+    FilenameArg,
+    OptionalPasswordArg,
+    PasswordArg,
+)
 from word_mcp.models.response_models import ProtectionResult
 from word_mcp.validation.document_validators import (
     validate_docx_write,
@@ -38,7 +45,9 @@ def _require_non_empty_password(password: str) -> None:
 
 
 @validate_docx_write("filename", check_ooxml=True)
-def protect_document(filename: str, password: str) -> dict[str, Any]:
+def protect_document(
+    filename: FilenameArg, password: PasswordArg
+) -> dict[str, Any]:
     """Add password protection to a Word document."""
     _require_non_empty_password(password)
     result = core_protect_document(filename, password)
@@ -53,7 +62,9 @@ def protect_document(filename: str, password: str) -> dict[str, Any]:
 
 
 @validate_file_write("filename")
-def unprotect_document(filename: str, password: str) -> dict[str, Any]:
+def unprotect_document(
+    filename: FilenameArg, password: PasswordArg
+) -> dict[str, Any]:
     """Remove password protection from a Word document."""
     _require_non_empty_password(password)
     result = core_unprotect_document(filename, password)
@@ -69,7 +80,15 @@ def unprotect_document(filename: str, password: str) -> dict[str, Any]:
 
 @validate_docx_write("filename", check_ooxml=True)
 def add_restricted_editing(
-    filename: str, password: str, editable_sections: list[str]
+    filename: FilenameArg,
+    password: PasswordArg,
+    editable_sections: Annotated[
+        list[str],
+        Field(
+            min_length=1,
+            description="Non-empty list of section names that remain editable under restriction.",
+        ),
+    ],
 ) -> dict[str, Any]:
     """Add restricted editing to a Word document."""
     _require_non_empty_password(password)
@@ -98,7 +117,18 @@ def add_restricted_editing(
 
 @validate_docx_write("filename")
 def add_digital_signature(
-    filename: str, signer_name: str, reason: str | None = None
+    filename: FilenameArg,
+    signer_name: Annotated[
+        str,
+        Field(
+            min_length=1,
+            description="Full name of the signer recorded in the signature block.",
+        ),
+    ],
+    reason: Annotated[
+        str | None,
+        Field(description="Optional reason for signing the document."),
+    ] = None,
 ) -> dict[str, Any]:
     """Add a digital signature to a Word document."""
     _resolve_metadata_path(filename)
@@ -137,7 +167,9 @@ def add_digital_signature(
 
 
 @validate_file_read("filename")
-def verify_document(filename: str, password: str | None = None) -> dict[str, Any]:
+def verify_document(
+    filename: FilenameArg, password: OptionalPasswordArg = None
+) -> dict[str, Any]:
     """Verify document protection and/or digital signature."""
     is_verified, message = core_verify_document_protection(filename, password)
 

@@ -6,7 +6,9 @@ including adding, customizing, and converting between them.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from word_mcp.core import (
     core_add_endnote,
@@ -18,6 +20,14 @@ from word_mcp.core import (
 )
 from word_mcp.core.document_context import document_context
 from word_mcp.core.footnotes import validate_numbering_format, validate_start_number
+from word_mcp.models.input_models import (
+    FilenameArg,
+    FontNameOptionalArg,
+    FontSizeIntOptionalArg,
+    NumberingFormatArg,
+    ParagraphIndexArg,
+    StartNumberArg,
+)
 from word_mcp.models.response_models import (
     EndnoteResult,
     FootnoteResult,
@@ -28,7 +38,11 @@ from word_mcp.validation.document_validators import validate_docx_write
 
 @validate_docx_write("filename")
 def add_footnote_to_document(
-    filename: str, paragraph_index: int, footnote_text: str
+    filename: FilenameArg,
+    paragraph_index: ParagraphIndexArg,
+    footnote_text: Annotated[
+        str, Field(min_length=1, description="Text content of the footnote.")
+    ],
 ) -> dict[str, Any]:
     """Add a footnote to a specific paragraph in a Word document."""
     p_index = int(paragraph_index)
@@ -47,7 +61,11 @@ def add_footnote_to_document(
 
 @validate_docx_write("filename")
 def add_endnote_to_document(
-    filename: str, paragraph_index: int, endnote_text: str
+    filename: FilenameArg,
+    paragraph_index: ParagraphIndexArg,
+    endnote_text: Annotated[
+        str, Field(min_length=1, description="Text content of the endnote.")
+    ],
 ) -> dict[str, Any]:
     """Add an endnote to a specific paragraph in a Word document."""
     p_index = int(paragraph_index)
@@ -65,7 +83,9 @@ def add_endnote_to_document(
 
 
 @validate_docx_write("filename")
-def convert_footnotes_to_endnotes_in_document(filename: str) -> dict[str, Any]:
+def convert_footnotes_to_endnotes_in_document(
+    filename: FilenameArg,
+) -> dict[str, Any]:
     """Convert all footnotes to endnotes in a Word document."""
     with document_context(filename, mode="write") as doc:
         count = core_convert_footnotes_to_endnotes(doc)
@@ -79,11 +99,11 @@ def convert_footnotes_to_endnotes_in_document(filename: str) -> dict[str, Any]:
 
 @validate_docx_write("filename")
 def customize_footnote_style(
-    filename: str,
-    numbering_format: str = "1, 2, 3",
-    start_number: int = 1,
-    font_name: str | None = None,
-    font_size: int | None = None,
+    filename: FilenameArg,
+    numbering_format: NumberingFormatArg = "1, 2, 3",
+    start_number: StartNumberArg = 1,
+    font_name: FontNameOptionalArg = None,
+    font_size: FontSizeIntOptionalArg = None,
 ) -> dict[str, Any]:
     """Customize footnote numbering and formatting in a Word document."""
     validate_numbering_format(numbering_format)

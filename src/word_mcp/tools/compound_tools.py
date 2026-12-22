@@ -18,17 +18,20 @@ import logging
 import types
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import (
+    BeforeValidator,
+    Field,
     PydanticSchemaGenerationError,
     PydanticUserError,
     TypeAdapter,
     ValidationError as PydanticValidationError,
 )
+from pydantic.fields import FieldInfo
 
 from word_mcp.exception.exception_core import ValidationError as WordValidationError
 from word_mcp.tools import (
@@ -51,6 +54,38 @@ logger = logging.getLogger(__name__)
 _ToolFn = Callable[..., Awaitable[dict[str, Any]]]
 _PARAM_ALIASES: dict[str, str] = dict(DEFAULT_PATH_ALIASES)
 _TYPE_ADAPTER_CACHE: dict[Any, TypeAdapter[Any]] = {}
+_SCHEMA_CONSTRAINT_KEYS: tuple[str, ...] = (
+    "enum",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "pattern",
+)
+
+
+def _unwrap_annotated(annotation: Any) -> Any:
+    """Strip outer typing.Annotated wrappers to inspect the underlying type."""
+    while get_origin(annotation) is Annotated:
+        args = get_args(annotation)
+        if not args:
+            break
+        annotation = args[0]
+    return annotation
+
+
+def _extract_field_description(annotation: Any) -> str | None:
+    """Extract Field(description=...) metadata from an Annotated type hint."""
+    if get_origin(annotation) is not Annotated:
+        return None
+    for meta in get_args(annotation)[1:]:
+        if isinstance(meta, FieldInfo) and meta.description:
+            return meta.description
+    return None
 
 
 class _CompoundValidationError(ToolError):
@@ -72,15 +107,32 @@ def _format_type_name(annotation: Any) -> str:
     """Render a concise human-readable type name for error messages and help."""
     if annotation is inspect.Parameter.empty:
         return "Any"
-    if isinstance(annotation, type):
-        return annotation.__name__
-    return str(annotation).replace("typing.", "")
+    unwrapped = _unwrap_annotated(annotation)
+    origin = get_origin(unwrapped)
+    if origin in (Union, types.UnionType):
+        parts = [_format_type_name(arg) for arg in get_args(unwrapped)]
+        return " | ".join(parts)
+    if origin in (list, tuple, set, frozenset):
+        args = get_args(unwrapped)
+        inner = ", ".join(_format_type_name(arg) for arg in args)
+        name = origin.__name__
+        return f"{name}[{inner}]" if inner else name
+    if origin is dict:
+        args = get_args(unwrapped)
+        if len(args) == 2:
+            return f"dict[{_format_type_name(args[0])}, {_format_type_name(args[1])}]"
+        return "dict"
+    if unwrapped is type(None):
+        return "None"
+    if isinstance(unwrapped, type):
+        return unwrapped.__name__
+    return str(unwrapped).replace("typing.", "")
 
 
 def _get_resolved_hints(handler: _ToolFn) -> dict[str, Any]:
-    """Resolve type hints safely, falling back to raw annotations on failure."""
+    """Resolve type hints including Annotated metadata, falling back safely."""
     try:
-        return get_type_hints(handler)
+        return get_type_hints(handler, include_extras=True)
     except (NameError, TypeError, AttributeError) as exc:
         logger.warning(
             "Failed to resolve type hints for handler '%s'; falling back to raw annotations: %s",
@@ -102,28 +154,34 @@ def _format_suggestion(target: str, candidates: list[str]) -> str:
 
 def _expects_numeric_without_bool(annotation: Any) -> bool:
     """Return True when annotation expects int/float without allowing bool."""
-    if annotation in (int, float):
+    unwrapped = _unwrap_annotated(annotation)
+    if unwrapped in (int, float):
         return True
-    origin = get_origin(annotation)
+    origin = get_origin(unwrapped)
     if origin in (Union, types.UnionType):
-        non_none = [arg for arg in get_args(annotation) if arg is not type(None)]
+        non_none = [
+            _unwrap_annotated(arg)
+            for arg in get_args(unwrapped)
+            if arg is not type(None)
+        ]
         return any(arg in (int, float) for arg in non_none) and bool not in non_none
     return False
 
 
 def _has_disallowed_bool(annotation: Any, value: Any) -> bool:
     """Reject bool passed into int/float fields (and lists of int/float)."""
-    if _expects_numeric_without_bool(annotation):
+    unwrapped = _unwrap_annotated(annotation)
+    if _expects_numeric_without_bool(unwrapped):
         return isinstance(value, bool)
-    origin = get_origin(annotation)
+    origin = get_origin(unwrapped)
     if origin in (Union, types.UnionType):
         return any(
             _has_disallowed_bool(arg, value)
-            for arg in get_args(annotation)
+            for arg in get_args(unwrapped)
             if arg is not type(None)
         )
     if origin in (list, tuple) and isinstance(value, (list, tuple)):
-        elem_args = get_args(annotation)
+        elem_args = get_args(unwrapped)
         if elem_args and _expects_numeric_without_bool(elem_args[0]):
             return any(isinstance(item, bool) for item in value)
     return False
@@ -154,6 +212,55 @@ def _get_type_adapter(annotation: Any) -> TypeAdapter[Any] | None:
     return adapter
 
 
+def _build_param_help(annotation: Any, default: Any) -> dict[str, Any]:
+    """Derive parameter help metadata from Pydantic TypeAdapter JSON Schema."""
+    info: dict[str, Any] = {"type": _format_type_name(annotation)}
+    if default is not inspect.Parameter.empty:
+        info["default"] = default
+
+    field_desc = _extract_field_description(annotation)
+    adapter = _get_type_adapter(annotation)
+    if adapter is None:
+        if field_desc:
+            info["description"] = field_desc
+        return info
+
+    try:
+        raw_schema = adapter.json_schema()
+    except Exception:
+        if field_desc:
+            info["description"] = field_desc
+        return info
+
+    description = raw_schema.get("description") or field_desc
+    if description:
+        info["description"] = description
+
+    effective: dict[str, Any] = raw_schema
+    if "anyOf" in raw_schema and isinstance(raw_schema["anyOf"], list):
+        non_null = [
+            branch
+            for branch in raw_schema["anyOf"]
+            if isinstance(branch, dict) and branch.get("type") != "null"
+        ]
+        if len(non_null) == 1:
+            effective = non_null[0]
+
+    for key in _SCHEMA_CONSTRAINT_KEYS:
+        if key in raw_schema:
+            info[key] = raw_schema[key]
+        elif key in effective:
+            info[key] = effective[key]
+
+    for nested_key in ("items", "properties", "oneOf", "discriminator"):
+        if nested_key in effective:
+            info[nested_key] = effective[nested_key]
+    if "$defs" in raw_schema:
+        info["$defs"] = raw_schema["$defs"]
+
+    return info
+
+
 @dataclass(frozen=True)
 class ActionSpec:
     """Cached action metadata, alias mapping, and Pydantic validators."""
@@ -161,7 +268,7 @@ class ActionSpec:
     name: str
     handler: _ToolFn
     description: str
-    required: dict[str, str]
+    required: dict[str, dict[str, Any]]
     optional: dict[str, dict[str, Any]]
     parameters: tuple[inspect.Parameter, ...]
     hints: dict[str, Any] = field(default_factory=dict)
@@ -171,16 +278,16 @@ class ActionSpec:
         """Introspect signature, resolved type hints, and docstring summary once."""
         sig = inspect.signature(handler)
         hints = _get_resolved_hints(handler)
-        required: dict[str, str] = {}
+        required: dict[str, dict[str, Any]] = {}
         optional: dict[str, dict[str, Any]] = {}
 
         for param in sig.parameters.values():
             ann = hints.get(param.name, param.annotation)
-            type_str = _format_type_name(ann)
+            param_help = _build_param_help(ann, param.default)
             if param.default is inspect.Parameter.empty:
-                required[param.name] = type_str
+                required[param.name] = param_help
             else:
-                optional[param.name] = {"type": type_str, "default": param.default}
+                optional[param.name] = param_help
 
         doc = inspect.getdoc(handler) or ""
         summary = doc.splitlines()[0].strip() if doc else ""
@@ -198,8 +305,8 @@ class ActionSpec:
         """Render complete schema metadata for single-round-trip discovery."""
         return {
             "description": self.description,
-            "required": dict(self.required),
-            "optional": dict(self.optional),
+            "required": {k: dict(v) for k, v in self.required.items()},
+            "optional": {k: dict(v) for k, v in self.optional.items()},
         }
 
     def _normalize_aliases(
@@ -248,7 +355,10 @@ class ActionSpec:
         for req_name in self.required:
             if req_name not in params:
                 req_str = (
-                    ", ".join(f"{k} ({tp})" for k, tp in self.required.items())
+                    ", ".join(
+                        f"{k} ({meta.get('type', 'Any')})"
+                        for k, meta in self.required.items()
+                    )
                     or "none"
                 )
                 opt_str = ", ".join(self.optional) or "none"
@@ -579,13 +689,46 @@ def _build_group_description(spec: CompoundGroupSpec) -> str:
 
 def _make_group_tool(spec: CompoundGroupSpec) -> _ToolFn:
     """Build a bound FastMCP dispatcher coroutine for one compound domain."""
+    action_names = tuple(spec.actions.keys()) + ("help",)
+    action_literal: Any = Literal.__getitem__(action_names)
 
-    async def _group_tool(
-        action: str, params: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+    def _validate_action(value: Any) -> Any:
+        if isinstance(value, str) and value != "help" and value not in spec.actions:
+            valid = ", ".join(sorted(spec.actions))
+            suggestion = _format_suggestion(value, sorted(spec.actions))
+            raise ToolError(
+                f"Unknown action '{value}' for {spec.name}.{suggestion} "
+                f"Valid: {valid}. Call with action='help' for parameter details."
+            )
+        return value
+
+    action_desc = (
+        f"Action to execute for {spec.name}. "
+        "Use 'help' to inspect parameter schemas for all actions."
+    )
+    params_desc = (
+        "Action-specific parameters object. Omit or pass {'action': '<name>'} "
+        "when action='help'."
+    )
+    action_annotation: Any = Annotated[
+        action_literal,
+        BeforeValidator(_validate_action),
+        Field(description=action_desc),
+    ]
+    params_annotation: Any = Annotated[
+        dict[str, Any] | None,
+        Field(description=params_desc),
+    ]
+
+    async def _group_tool(action: Any, params: Any = None) -> dict[str, Any]:
         return await _dispatch(spec.name, spec.actions, action, params)
 
     _group_tool.__name__ = spec.name
+    _group_tool.__annotations__ = {
+        "action": action_annotation,
+        "params": params_annotation,
+        "return": dict[str, Any],
+    }
     return _group_tool
 
 

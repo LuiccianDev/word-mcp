@@ -6,9 +6,10 @@ including text formatting, table formatting, and custom styles.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from docx.enum.style import WD_STYLE_TYPE
+from pydantic import Field
 
 from word_mcp.core import (
     apply_table_style,
@@ -22,6 +23,17 @@ from word_mcp.core.document_context import document_context
 from word_mcp.core.formatting import _resolve_color
 from word_mcp.core.tables import validate_border_style, validate_table_shading
 from word_mcp.exception import DocumentProcessingError
+from word_mcp.models.input_models import (
+    BorderStyleOptionalArg,
+    FilenameArg,
+    FontNameOptionalArg,
+    FontSizeIntOptionalArg,
+    OrientationArg,
+    PageSizeArg,
+    ParagraphIndexArg,
+    SectionIndexArg,
+    TableIndexArg,
+)
 from word_mcp.models.response_models import (
     StyleResult,
     TableFormatResult,
@@ -32,16 +44,42 @@ from word_mcp.validation.document_validators import validate_docx_write
 
 @validate_docx_write("filename")
 def format_text(
-    filename: str,
-    paragraph_index: int,
-    start_pos: int,
-    end_pos: int,
-    bold: bool | None = None,
-    italic: bool | None = None,
-    underline: bool | None = None,
-    color: str | None = None,
-    font_size: int | None = None,
-    font_name: str | None = None,
+    filename: FilenameArg,
+    paragraph_index: ParagraphIndexArg,
+    start_pos: Annotated[
+        int,
+        Field(
+            ge=0,
+            description="0-based inclusive starting character offset within the paragraph.",
+        ),
+    ],
+    end_pos: Annotated[
+        int,
+        Field(
+            ge=1,
+            description="0-based exclusive ending character offset (must exceed start_pos).",
+        ),
+    ],
+    bold: Annotated[
+        bool | None,
+        Field(description="Optional bold flag applied to the target text range."),
+    ] = None,
+    italic: Annotated[
+        bool | None,
+        Field(description="Optional italic flag applied to the target text range."),
+    ] = None,
+    underline: Annotated[
+        bool | None,
+        Field(description="Optional underline flag applied to the target text range."),
+    ] = None,
+    color: Annotated[
+        str | None,
+        Field(
+            description="Optional named color (for example, 'red', 'blue') or 6-digit hex RGB color (for example, '#1F4E79')."
+        ),
+    ] = None,
+    font_size: FontSizeIntOptionalArg = None,
+    font_name: FontNameOptionalArg = None,
 ) -> dict[str, Any]:
     """Format a specific range of text within a paragraph."""
     p_index = int(paragraph_index)
@@ -77,14 +115,27 @@ def format_text(
 
 @validate_docx_write("filename")
 def create_custom_style(
-    filename: str,
-    style_name: str,
-    bold: bool | None = None,
-    italic: bool | None = None,
-    font_size: int | None = None,
-    font_name: str | None = None,
-    color: str | None = None,
-    base_style: str | None = None,
+    filename: FilenameArg,
+    style_name: Annotated[
+        str,
+        Field(min_length=1, description="Unique name for the new paragraph style."),
+    ],
+    bold: Annotated[
+        bool | None, Field(description="Optional bold setting for the style.")
+    ] = None,
+    italic: Annotated[
+        bool | None, Field(description="Optional italic setting for the style.")
+    ] = None,
+    font_size: FontSizeIntOptionalArg = None,
+    font_name: FontNameOptionalArg = None,
+    color: Annotated[
+        str | None,
+        Field(description="Optional named color or 6-digit hex RGB color."),
+    ] = None,
+    base_style: Annotated[
+        str | None,
+        Field(description="Optional existing base style name to inherit from."),
+    ] = None,
 ) -> dict[str, Any]:
     """Create a custom style in the document."""
     font_properties: dict[str, Any] = {}
@@ -120,11 +171,19 @@ def create_custom_style(
 
 @validate_docx_write("filename")
 def format_table(
-    filename: str,
-    table_index: int,
-    has_header_row: bool | None = None,
-    border_style: str | None = None,
-    shading: list[list[str]] | None = None,
+    filename: FilenameArg,
+    table_index: TableIndexArg,
+    has_header_row: Annotated[
+        bool | None,
+        Field(description="When true, formats the first row as a bold header row."),
+    ] = None,
+    border_style: BorderStyleOptionalArg = None,
+    shading: Annotated[
+        list[list[str]] | None,
+        Field(
+            description="Optional 2D list of 6-digit hex RGB background colors (for example, 'F0F6FC') by row and column."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Format a table with borders, shading, and structure."""
     t_index = int(table_index)
@@ -179,7 +238,11 @@ def format_table(
 
 
 @validate_docx_write("filename")
-def add_header(filename: str, text: str, section_index: int = 0) -> dict[str, Any]:
+def add_header(
+    filename: FilenameArg,
+    text: Annotated[str, Field(description="Text content for the section header.")],
+    section_index: SectionIndexArg = 0,
+) -> dict[str, Any]:
     """Add or update the primary header of a specific section in the document."""
     with document_context(filename, mode="write") as doc:
         core_set_section_header(doc, text, section_idx=section_index)
@@ -192,7 +255,11 @@ def add_header(filename: str, text: str, section_index: int = 0) -> dict[str, An
 
 
 @validate_docx_write("filename")
-def add_footer(filename: str, text: str, section_index: int = 0) -> dict[str, Any]:
+def add_footer(
+    filename: FilenameArg,
+    text: Annotated[str, Field(description="Text content for the section footer.")],
+    section_index: SectionIndexArg = 0,
+) -> dict[str, Any]:
     """Add or update the primary footer of a specific section in the document."""
     with document_context(filename, mode="write") as doc:
         core_set_section_footer(doc, text, section_idx=section_index)
@@ -206,10 +273,10 @@ def add_footer(filename: str, text: str, section_index: int = 0) -> dict[str, An
 
 @validate_docx_write("filename")
 def set_page_layout(
-    filename: str,
-    section_index: int = 0,
-    orientation: str = "portrait",
-    page_size: str = "letter",
+    filename: FilenameArg,
+    section_index: SectionIndexArg = 0,
+    orientation: OrientationArg = "portrait",
+    page_size: PageSizeArg = "letter",
 ) -> dict[str, Any]:
     """Set the page layout orientation and page size for a specific section."""
     with document_context(filename, mode="write") as doc:

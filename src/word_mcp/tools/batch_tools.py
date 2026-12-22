@@ -6,7 +6,10 @@ multiple content blocks (headings, paragraphs, tables, lists, breaks) in a singl
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
+
+from pydantic import BaseModel
 
 from word_mcp.core.batch import (
     core_build_document,
@@ -16,6 +19,25 @@ from word_mcp.core.batch import (
 )
 from word_mcp.core.document_context import document_context
 from word_mcp.exception import ValidationError
+from word_mcp.models.input_models import (
+    ElementsOptionalArg,
+    ElementsRequiredArg,
+    FilenameArg,
+    FontNameOptionalArg,
+    FontSizeFloatOptionalArg,
+    FooterTextOptionalArg,
+    HeaderTextOptionalArg,
+    LineSpacingOptionalArg,
+    MarginsOptionalArg,
+    MarkdownContentArg,
+    OptionalAuthorArg,
+    OptionalTitleArg,
+    OrientationOptionalArg,
+    PageNumbersArg,
+    PageSizeOptionalArg,
+    PresetArg,
+    SpaceAfterOptionalArg,
+)
 from word_mcp.models.response_models import BuildDocumentResult
 from word_mcp.validation.document_validators import (
     PathAccess,
@@ -35,6 +57,29 @@ def _require_filename(filename: str | None) -> str:
     return filename
 
 
+def _normalize_margins(
+    margins: BaseModel | dict[str, float] | None,
+) -> dict[str, float] | None:
+    """Convert PageMargins model instance to a plain dict for core/batch."""
+    if margins is None:
+        return None
+    if isinstance(margins, BaseModel):
+        return margins.model_dump(exclude_none=True)
+    return margins
+
+
+def _normalize_elements(
+    elements: Sequence[BaseModel | dict[str, Any]] | None,
+) -> list[dict[str, Any]] | None:
+    """Convert DocumentElement model instances to plain dicts for core/batch."""
+    if elements is None:
+        return None
+    return [
+        elem.model_dump(exclude_none=True) if isinstance(elem, BaseModel) else elem
+        for elem in elements
+    ]
+
+
 @tool_boundary(
     {
         "filename": PathRule(
@@ -44,27 +89,28 @@ def _require_filename(filename: str | None) -> str:
     operation="build document",
 )
 def build_document(
-    filename: str | None = None,
-    file_path: str | None = None,
-    title: str | None = None,
-    author: str | None = None,
-    preset: str | None = None,
-    font_name: str | None = None,
-    font_size: float | None = None,
-    line_spacing: float | None = None,
-    space_after: float | None = None,
-    margins: dict[str, float] | None = None,
-    orientation: str | None = None,
-    header_text: str | None = None,
-    footer_text: str | None = None,
-    page_numbers: bool = False,
-    elements: list[dict[str, Any]] | None = None,
-    page_size: str | None = None,
+    filename: FilenameArg,
+    title: OptionalTitleArg = None,
+    author: OptionalAuthorArg = None,
+    preset: PresetArg = None,
+    font_name: FontNameOptionalArg = None,
+    font_size: FontSizeFloatOptionalArg = None,
+    line_spacing: LineSpacingOptionalArg = None,
+    space_after: SpaceAfterOptionalArg = None,
+    margins: MarginsOptionalArg = None,
+    orientation: OrientationOptionalArg = None,
+    header_text: HeaderTextOptionalArg = None,
+    footer_text: FooterTextOptionalArg = None,
+    page_numbers: PageNumbersArg = False,
+    elements: ElementsOptionalArg = None,
+    page_size: PageSizeOptionalArg = None,
 ) -> dict[str, Any]:
     """Build a complete Word document with typography, margins, header/footer and content in a single pass."""
-    target = _require_filename(filename)
-    validate_batch_elements(elements)
-    with document_context(target, mode="create") as doc:
+    normalized_elements = _normalize_elements(elements)
+    normalized_margins = _normalize_margins(margins)
+    validate_batch_elements(normalized_elements)
+    target = filename
+    with document_context(target, mode="write") as doc:
         res = core_build_document(
             doc=doc,
             title=title,
@@ -74,12 +120,12 @@ def build_document(
             font_size=font_size,
             line_spacing=line_spacing,
             space_after=space_after,
-            margins=margins,
+            margins=normalized_margins,
             orientation=orientation,
             header_text=header_text,
             footer_text=footer_text,
             page_numbers=page_numbers,
-            elements=elements,
+            elements=normalized_elements,
             page_size=page_size,
         )
 
@@ -102,25 +148,25 @@ def build_document(
     operation="create from markdown",
 )
 def create_from_markdown(
-    markdown_content: str,
-    filename: str | None = None,
-    file_path: str | None = None,
-    title: str | None = None,
-    author: str | None = None,
-    preset: str | None = None,
-    font_name: str | None = None,
-    font_size: float | None = None,
-    line_spacing: float | None = None,
-    space_after: float | None = None,
-    margins: dict[str, float] | None = None,
-    header_text: str | None = None,
-    footer_text: str | None = None,
-    page_numbers: bool = False,
-    page_size: str | None = None,
+    markdown_content: MarkdownContentArg,
+    filename: FilenameArg,
+    title: OptionalTitleArg = None,
+    author: OptionalAuthorArg = None,
+    preset: PresetArg = None,
+    font_name: FontNameOptionalArg = None,
+    font_size: FontSizeFloatOptionalArg = None,
+    line_spacing: LineSpacingOptionalArg = None,
+    space_after: SpaceAfterOptionalArg = None,
+    margins: MarginsOptionalArg = None,
+    header_text: HeaderTextOptionalArg = None,
+    footer_text: FooterTextOptionalArg = None,
+    page_numbers: PageNumbersArg = False,
+    page_size: PageSizeOptionalArg = None,
 ) -> dict[str, Any]:
     """Create a styled Word document directly from Markdown text in a single pass."""
-    target = _require_filename(filename)
-    with document_context(target, mode="create") as doc:
+    normalized_margins = _normalize_margins(margins)
+    target = filename
+    with document_context(target, mode="write") as doc:
         res = core_create_from_markdown(
             doc=doc,
             markdown_content=markdown_content,
@@ -131,7 +177,7 @@ def create_from_markdown(
             font_size=font_size,
             line_spacing=line_spacing,
             space_after=space_after,
-            margins=margins,
+            margins=normalized_margins,
             header_text=header_text,
             footer_text=footer_text,
             page_numbers=page_numbers,
@@ -157,15 +203,17 @@ def create_from_markdown(
     operation="batch add content",
 )
 def batch_add_content(
-    elements: list[dict[str, Any]],
-    filename: str | None = None,
-    file_path: str | None = None,
+    elements: ElementsRequiredArg,
+    filename: FilenameArg,
 ) -> dict[str, Any]:
     """Append multiple content blocks (headings, paragraphs, tables, lists) to an existing document in one pass."""
-    target = _require_filename(filename)
-    validate_batch_elements(elements)
+    normalized_elements = _normalize_elements(elements)
+    validate_batch_elements(normalized_elements)
+    target = filename
     with document_context(target, mode="write") as doc:
-        counts, total, rendered_summary = render_elements_batch(doc, elements)
+        counts, total, rendered_summary = render_elements_batch(
+            doc, normalized_elements
+        )
     summary = rendered_summary if rendered_summary else "No elements added"
 
     return BuildDocumentResult(

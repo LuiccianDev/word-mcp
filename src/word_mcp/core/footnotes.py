@@ -214,13 +214,16 @@ def get_format_symbols(numbering_format: str, count: int) -> list[str]:
     alphabet = list(string.ascii_lowercase)
     symbols = ["*", "†", "‡", "§", "¶", "||", "**", "††", "‡‡", "§§"]
 
-    if numbering_format == "i, ii, iii":
+    if numbering_format == "1, 2, 3":
+        return [str(i) for i in range(1, count + 1)]
+    elif numbering_format == "i, ii, iii":
         return _fill_or_extend_format_symbols(roman_numerals, count)
     elif numbering_format == "a, b, c":
         return _fill_or_extend_format_symbols(alphabet, count)
     elif numbering_format == "*, †, ‡":
         return _fill_or_extend_format_symbols(symbols, count)
-    else:  # "1, 2, 3"
+    else:
+        validate_numbering_format(numbering_format)
         return [str(i) for i in range(1, count + 1)]
 
 
