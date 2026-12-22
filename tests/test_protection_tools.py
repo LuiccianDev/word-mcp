@@ -4,6 +4,9 @@ import hashlib
 import os
 import stat
 
+from unittest.mock import patch
+
+import msoffcrypto
 import pytest
 from docx import Document
 
@@ -361,3 +364,144 @@ class TestSidecarRollback:
             and "rollback disk full" in record.message
             for record in caplog.records
         )
+
+
+class TestPasswordEncryptionProtection:
+    """Test OOXML password encryption, header-only verification, and direct-to-disk I/O."""
+
+    @staticmethod
+    def _create_sample_docx(path, text: str = "Confidential paragraph") -> None:
+        doc = Document()
+        doc.add_paragraph(text)
+        doc.save(str(path))
+
+    def test_protect_verify_unprotect_full_lifecycle(self, tmp_path):
+        doc_file = tmp_path / "protected.docx"
+        self._create_sample_docx(doc_file, "Top secret content")
+        password = "StrongPassword#2026"
+
+        # Encrypt document
+        protect_result = core_protect_document(str(doc_file), password)
+        assert protect_result == {
+            "status": "success",
+            "message": "Document encrypted successfully.",
+        }
+        assert list(tmp_path.iterdir()) == [doc_file]
+
+        # Verify without password reports encrypted status
+        is_protected, msg = core_verify_document_protection(str(doc_file))
+        assert is_protected is True
+        assert msg == "Document is protected with password protection"
+
+        # Verify with valid password
+        is_valid, msg = core_verify_document_protection(
+            str(doc_file), password=password
+        )
+        assert is_valid is True
+        assert msg == "Document is password-encrypted and password verified"
+
+        # Verify with invalid password
+        is_valid, msg = core_verify_document_protection(
+            str(doc_file), password="WrongPassword"
+        )
+        assert is_valid is False
+        assert msg == "Incorrect password"
+
+        # Verify with empty password
+        is_valid, msg = core_verify_document_protection(str(doc_file), password="")
+        assert is_valid is False
+        assert msg == "Incorrect password"
+
+        # Unprotect with valid password
+        unprotect_result = core_unprotect_document(str(doc_file), password)
+        assert unprotect_result == {
+            "status": "success",
+            "message": "Document decrypted successfully.",
+        }
+        assert list(tmp_path.iterdir()) == [doc_file]
+
+        # Verify decrypted document is readable and no longer protected
+        is_protected, msg = core_verify_document_protection(str(doc_file))
+        assert is_protected is False
+        assert msg == "Document is not protected"
+
+        restored = Document(str(doc_file))
+        assert [p.text for p in restored.paragraphs] == ["Top secret content"]
+
+    def test_verify_does_not_invoke_decrypt(self, tmp_path):
+        doc_file = tmp_path / "verify_no_decrypt.docx"
+        self._create_sample_docx(doc_file)
+        password = "HeaderOnlyPassword1!"
+        core_protect_document(str(doc_file), password)
+
+        with patch.object(
+            msoffcrypto.format.ooxml.OOXMLFile,
+            "decrypt",
+            side_effect=AssertionError(
+                "decrypt must not be called during verification"
+            ),
+        ) as mock_decrypt:
+            is_valid, msg = core_verify_document_protection(
+                str(doc_file), password=password
+            )
+            assert is_valid is True
+            assert msg == "Document is password-encrypted and password verified"
+
+            is_valid, msg = core_verify_document_protection(
+                str(doc_file), password="InvalidPassword"
+            )
+            assert is_valid is False
+            assert msg == "Incorrect password"
+
+            mock_decrypt.assert_not_called()
+
+    def test_unprotect_wrong_password_preserves_file_and_cleans_temp_files(
+        self, tmp_path
+    ):
+        doc_file = tmp_path / "intact.docx"
+        self._create_sample_docx(doc_file, "Do not corrupt me")
+        password = "CorrectPassword123!"
+        core_protect_document(str(doc_file), password)
+        encrypted_bytes = doc_file.read_bytes()
+
+        with patch.object(
+            msoffcrypto.format.ooxml.OOXMLFile,
+            "decrypt",
+            side_effect=AssertionError(
+                "decrypt must not be called when verify_password=True rejects key"
+            ),
+        ) as mock_decrypt:
+            with pytest.raises(ValidationError, match="Incorrect password"):
+                core_unprotect_document(str(doc_file), "WrongPassword!")
+            mock_decrypt.assert_not_called()
+
+        # Encrypted file must remain byte-for-byte intact and no temp files left behind
+        assert doc_file.read_bytes() == encrypted_bytes
+        assert list(tmp_path.iterdir()) == [doc_file]
+
+        # Document can still be decrypted afterwards with the real password
+        core_unprotect_document(str(doc_file), password)
+        assert [p.text for p in Document(str(doc_file)).paragraphs] == [
+            "Do not corrupt me"
+        ]
+
+    def test_error_paths_clean_up_temp_files_and_preserve_original(self, tmp_path):
+        doc_file = tmp_path / "plain.docx"
+        self._create_sample_docx(doc_file, "Plain text")
+        plain_bytes = doc_file.read_bytes()
+
+        # Unprotecting an unencrypted document fails cleanly without temp file leaks
+        with pytest.raises(DocumentProcessingError, match="Document is not encrypted"):
+            core_unprotect_document(str(doc_file), "AnyPassword")
+        assert doc_file.read_bytes() == plain_bytes
+        assert list(tmp_path.iterdir()) == [doc_file]
+
+        # Re-encrypting an already encrypted document fails cleanly without temp file leaks
+        core_protect_document(str(doc_file), "FirstPassword")
+        encrypted_bytes = doc_file.read_bytes()
+        with pytest.raises(
+            DocumentProcessingError, match="Document is already encrypted"
+        ):
+            core_protect_document(str(doc_file), "SecondPassword")
+        assert doc_file.read_bytes() == encrypted_bytes
+        assert list(tmp_path.iterdir()) == [doc_file]
