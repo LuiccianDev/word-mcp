@@ -20,7 +20,10 @@ from typing import Any
 
 from docx import Document
 from docx.document import Document as DocumentType
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
 from word_mcp.core.content import validate_paragraph_index
 from word_mcp.core.document_context import atomic_write_target, document_context
@@ -38,8 +41,10 @@ from word_mcp.exception import (
     FileOperationError,
 )
 from word_mcp.utils.document_utils import (
+    build_paragraph_style_map,
     ensure_docx_extension,
     iter_unique_table_cells,
+    resolve_paragraph_style_name,
 )
 from word_mcp.validation.document_validators import PathAccess, validate_path
 
@@ -95,6 +100,8 @@ try {
     [GC]::WaitForPendingFinalizers()
 }
 """
+_QN_W_R = qn("w:r")
+_QN_W_HYPERLINK = qn("w:hyperlink")
 
 
 def core_create_document(
@@ -164,39 +171,73 @@ def core_copy_document(
     return validated_dest
 
 
+def _build_target_paragraph_style_ids(doc: DocumentType) -> dict[str, str | None]:
+    """Build a style-name-to-styleId map for paragraph styles in a target document."""
+    target_style_ids: dict[str, str | None] = {}
+    styles = doc.styles
+    if styles is None:
+        return target_style_ids
+
+    default_style = styles.default(WD_STYLE_TYPE.PARAGRAPH)
+    default_style_id = default_style.style_id if default_style is not None else None
+
+    for style in styles:
+        if style.type != WD_STYLE_TYPE.PARAGRAPH:
+            continue
+        style_name = style.name
+        style_id = style.style_id
+        if style_name and style_id:
+            target_style_ids[style_name] = (
+                None if style_id == default_style_id else style_id
+            )
+    return target_style_ids
+
+
 def _copy_paragraph_preserving_runs(
-    paragraph: Paragraph, target_doc: DocumentType
+    paragraph: Paragraph,
+    target_doc: DocumentType,
+    source_style_map: dict[str, str] | None = None,
+    source_default_style: str = "Normal",
+    target_style_ids: dict[str, str | None] | None = None,
 ) -> None:
     """Copy a paragraph into target_doc while preserving individual run formatting."""
-    from docx.oxml.ns import qn
-    from docx.text.run import Run
-
     has_child_runs = any(
-        child.tag in (qn("w:r"), qn("w:hyperlink")) for child in paragraph._p
+        child.tag in (_QN_W_R, _QN_W_HYPERLINK) for child in paragraph._p
     )
     if not has_child_runs:
         new_paragraph = target_doc.add_paragraph(paragraph.text)
     else:
         new_paragraph = target_doc.add_paragraph()
         for child in paragraph._p:
-            if child.tag == qn("w:r"):
+            if child.tag == _QN_W_R:
                 src_run = Run(child, paragraph)
                 new_run = new_paragraph.add_run(src_run.text)
                 copy_run_formatting(src_run, new_run)
-            elif child.tag == qn("w:hyperlink"):
+            elif child.tag == _QN_W_HYPERLINK:
                 for h_child in child:
-                    if h_child.tag == qn("w:r"):
+                    if h_child.tag == _QN_W_R:
                         src_run = Run(h_child, paragraph)
                         new_run = new_paragraph.add_run(src_run.text)
                         copy_run_formatting(src_run, new_run)
 
-    try:
-        if paragraph.style and paragraph.style.name in target_doc.styles:
-            new_paragraph.style = paragraph.style.name
-    except (KeyError, AttributeError):
-        pass
-    if paragraph.paragraph_format.alignment is not None:
-        new_paragraph.paragraph_format.alignment = paragraph.paragraph_format.alignment
+    if source_style_map is not None and target_style_ids is not None:
+        style_name = resolve_paragraph_style_name(
+            paragraph, source_style_map, source_default_style
+        )
+        if style_name in target_style_ids:
+            target_style_id = target_style_ids[style_name]
+            if target_style_id is not None:
+                new_paragraph._p.style = target_style_id
+    else:
+        try:
+            para_style = paragraph.style
+            if para_style and para_style.name and para_style.name in target_doc.styles:
+                new_paragraph.style = para_style.name
+        except (KeyError, AttributeError):
+            pass
+    alignment = paragraph.paragraph_format.alignment
+    if alignment is not None:
+        new_paragraph.paragraph_format.alignment = alignment
 
 
 def core_merge_documents(
@@ -215,6 +256,7 @@ def core_merge_documents(
         The path to the merged document.
     """
     target_doc: DocumentType = Document()
+    target_style_ids = _build_target_paragraph_style_ids(target_doc)
 
     for i, filename in enumerate(source_filenames):
         doc_filename = ensure_docx_extension(filename)
@@ -222,12 +264,21 @@ def core_merge_documents(
             if add_page_breaks and i > 0:
                 target_doc.add_page_break()
 
+            source_style_map, source_default_style = build_paragraph_style_map(
+                source_doc
+            )
             para_map = {id(p._p): p for p in source_doc.paragraphs}
             table_map = {id(t._tbl): t for t in source_doc.tables}
             for child in source_doc.element.body:
                 cid = id(child)
                 if cid in para_map:
-                    _copy_paragraph_preserving_runs(para_map[cid], target_doc)
+                    _copy_paragraph_preserving_runs(
+                        para_map[cid],
+                        target_doc,
+                        source_style_map=source_style_map,
+                        source_default_style=source_default_style,
+                        target_style_ids=target_style_ids,
+                    )
                 elif cid in table_map:
                     copy_table(table_map[cid], target_doc)
 
@@ -527,14 +578,14 @@ def core_get_paragraph_text(doc: DocumentType, paragraph_index: int) -> dict[str
         Dictionary with paragraph text and metadata.
     """
     paragraph: Paragraph = validate_paragraph_index(doc, paragraph_index)
+    para_style = paragraph.style
+    style_name = para_style.name if para_style and para_style.name else "Normal"
 
     return {
         "index": paragraph_index,
         "text": paragraph.text,
-        "style": paragraph.style.name if paragraph.style else "Normal",
-        "is_heading": (
-            paragraph.style.name.startswith("Heading") if paragraph.style else False
-        ),
+        "style": style_name,
+        "is_heading": style_name.startswith("Heading"),
     }
 
 
@@ -631,9 +682,19 @@ def _search_in_element(
     return occurrences, count
 
 
-def _heading_level(paragraph: Paragraph) -> int | None:
+def _heading_level(
+    paragraph: Paragraph,
+    style_map: dict[str, str] | None = None,
+    default_style_name: str = "Normal",
+) -> int | None:
     """Return heading level (1-9) if paragraph has a Heading style, else None."""
-    style_name = paragraph.style.name if paragraph.style else ""
+    if style_map is not None:
+        style_name = resolve_paragraph_style_name(
+            paragraph, style_map, default_style_name
+        )
+    else:
+        para_style = paragraph.style
+        style_name = para_style.name if para_style and para_style.name else ""
     if style_name.startswith("Heading "):
         suffix = style_name.split(" ", 1)[1].strip()
         if suffix.isdigit():
@@ -644,7 +705,10 @@ def _heading_level(paragraph: Paragraph) -> int | None:
 
 
 def _find_section_bounds(
-    paragraphs: list[Paragraph], section_heading: str
+    paragraphs: list[Paragraph],
+    section_heading: str,
+    style_map: dict[str, str] | None = None,
+    default_style_name: str = "Normal",
 ) -> tuple[int, int] | None:
     """Return (start_idx, end_idx) for the matching heading section, or None."""
     needle = section_heading.strip().lower()
@@ -653,10 +717,12 @@ def _find_section_bounds(
 
     total = len(paragraphs)
     for idx, para in enumerate(paragraphs):
-        lvl = _heading_level(para)
+        lvl = _heading_level(para, style_map, default_style_name)
         if lvl is not None and needle in para.text.lower():
             for end_idx in range(idx + 1, total):
-                next_lvl = _heading_level(paragraphs[end_idx])
+                next_lvl = _heading_level(
+                    paragraphs[end_idx], style_map, default_style_name
+                )
                 if next_lvl is not None and next_lvl <= lvl:
                     return idx, end_idx
             return idx, total
@@ -674,10 +740,16 @@ def core_read_range(
     paragraphs = doc.paragraphs
     total = len(paragraphs)
     char_budget = min(max(1, int(max_chars)), MAX_READ_RANGE_CHARS)
+    style_map, default_style_name = build_paragraph_style_map(doc)
     section_found: bool | None = None
 
     if section_heading is not None:
-        bounds = _find_section_bounds(paragraphs, section_heading)
+        bounds = _find_section_bounds(
+            paragraphs,
+            section_heading,
+            style_map=style_map,
+            default_style_name=default_style_name,
+        )
         if bounds is None:
             section_found = False
             slice_start, slice_end = 0, 0
@@ -698,7 +770,7 @@ def core_read_range(
     for idx in range(slice_start, max(slice_start, slice_end)):
         para = paragraphs[idx]
         text = para.text
-        style_name = para.style.name if para.style else "Normal"
+        style_name = resolve_paragraph_style_name(para, style_map, default_style_name)
         oversized_first = not collected and len(text) > char_budget
         if collected and used_chars + len(text) > char_budget:
             truncated = True

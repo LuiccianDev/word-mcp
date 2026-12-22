@@ -13,6 +13,39 @@ from typing import TYPE_CHECKING, Any
 
 from docx import Document
 from docx.document import Document as DocumentType
+from docx.enum.style import WD_STYLE_TYPE
+from docx.text.paragraph import Paragraph
+
+
+def build_paragraph_style_map(doc: DocumentType) -> tuple[dict[str, str], str]:
+    """Build a styleId-to-name map and default paragraph style name for a document."""
+    style_map: dict[str, str] = {}
+    default_style_name = "Normal"
+    styles = doc.styles
+    if styles is not None:
+        for style in styles:
+            if style.type != WD_STYLE_TYPE.PARAGRAPH:
+                continue
+            style_id = style.style_id
+            style_name = style.name
+            if style_id and style_name:
+                style_map[style_id] = style_name
+        default_style = styles.default(WD_STYLE_TYPE.PARAGRAPH)
+        if default_style is not None and default_style.name:
+            default_style_name = default_style.name
+    return style_map, default_style_name
+
+
+def resolve_paragraph_style_name(
+    paragraph: Paragraph,
+    style_map: dict[str, str],
+    default_style_name: str = "Normal",
+) -> str:
+    """Resolve a paragraph's visible style name in O(1) using a prebuilt style map."""
+    style_id = paragraph._p.style
+    if style_id is None:
+        return default_style_name
+    return style_map.get(style_id, default_style_name)
 
 from word_mcp.core.document_context import atomic_write_target
 from word_mcp.exception import FileOperationError
@@ -51,14 +84,16 @@ def core_extract_document_text(
     text_parts: list[str] = []
 
     for paragraph in doc.paragraphs:
-        if paragraph.text.strip():
-            text_parts.append(paragraph.text)
+        text = paragraph.text
+        if text.strip():
+            text_parts.append(text)
 
     for table in doc.tables:
         for _, _, cell in iter_unique_table_cells(table):
             for paragraph in cell.paragraphs:
-                if paragraph.text.strip():
-                    text_parts.append(paragraph.text)
+                text = paragraph.text
+                if text.strip():
+                    text_parts.append(text)
 
     full_text = "\n".join(text_parts)
     total_chars = len(full_text)
@@ -91,6 +126,7 @@ def core_get_document_structure(
     tables: list[dict[str, Any]] = []
     matched_count = 0
     slice_end = safe_offset + para_limit
+    style_map, default_style_name = build_paragraph_style_map(doc)
 
     for para_idx, paragraph in enumerate(doc.paragraphs):
         text = paragraph.text
@@ -101,7 +137,9 @@ def core_get_document_structure(
             p_pr = paragraph._p.pPr
             if p_pr is None or p_pr.pStyle is None:
                 continue
-            style_name = paragraph.style.name if paragraph.style else "Normal"
+            style_name = resolve_paragraph_style_name(
+                paragraph, style_map, default_style_name
+            )
             if not style_name.startswith("Heading"):
                 continue
         else:
@@ -109,7 +147,9 @@ def core_get_document_structure(
 
         if safe_offset <= matched_count < slice_end:
             if not headings_only:
-                style_name = paragraph.style.name if paragraph.style else "Normal"
+                style_name = resolve_paragraph_style_name(
+                    paragraph, style_map, default_style_name
+                )
             preview_text = text[:100] + ("..." if len(text) > 100 else "")
             paragraphs.append(
                 {
