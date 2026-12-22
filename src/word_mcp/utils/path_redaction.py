@@ -54,9 +54,13 @@ def _resolve_allowed_dirs(allowed_dirs: Sequence[str] | None) -> list[str]:
     """Return configured allowed directories without creating import cycles."""
     if allowed_dirs is not None:
         return [d for d in allowed_dirs if d]
+    from word_mcp.exception.exception_core import ConfigurationError
     from word_mcp.utils.security import get_allowed_directories
 
-    return get_allowed_directories()
+    try:
+        return get_allowed_directories()
+    except ConfigurationError:
+        return []
 
 
 def _extract_safe_basename(normalized_path: str) -> str:
