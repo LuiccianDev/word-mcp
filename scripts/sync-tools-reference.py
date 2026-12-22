@@ -140,7 +140,8 @@ def canonical_signature(fn: Callable[..., Any]) -> str:
         for param in sig.parameters.values()
     ]
     cleaned_sig = sig.replace(parameters=cleaned_params)
-    return f"{fn.__name__}{cleaned_sig}"
+    rendered = f"{fn.__name__}{cleaned_sig}"
+    return re.sub(r"(?<!typing\.)\bAny\b", "typing.Any", rendered)
 
 
 def render_signature_block(fn: Callable[..., Any]) -> str:

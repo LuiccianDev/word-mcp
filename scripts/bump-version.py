@@ -89,7 +89,7 @@ def bump_files(new_version: str, repo_root: Path, dry_run: bool = False) -> None
             count=1,
         )
         if not dry_run:
-            pyproject_path.write_text(updated, encoding="utf-8")
+            pyproject_path.write_text(updated, encoding="utf-8", newline="\n")
         print(f"  [OK] {pyproject_path.name} -> {new_version}")
 
     # 2. Update manifest.json (MCPB metadata)
@@ -104,7 +104,7 @@ def bump_files(new_version: str, repo_root: Path, dry_run: bool = False) -> None
         )
         if replacements:
             if not dry_run:
-                manifest_path.write_text(updated, encoding="utf-8")
+                manifest_path.write_text(updated, encoding="utf-8", newline="\n")
             print(f"  [OK] {manifest_path.name} -> {new_version}")
         else:
             print(f"  [WARN] {manifest_path.name} has no version field to update")
@@ -125,7 +125,7 @@ def bump_files(new_version: str, repo_root: Path, dry_run: bool = False) -> None
                 1,
             )
             if not dry_run:
-                changelog_path.write_text(updated, encoding="utf-8")
+                changelog_path.write_text(updated, encoding="utf-8", newline="\n")
             print(
                 f"  [OK] {changelog_path.name} promoted [Unreleased] -> {new_version}"
             )
@@ -147,13 +147,13 @@ def bump_files(new_version: str, repo_root: Path, dry_run: bool = False) -> None
             count=1,
         )
         if not dry_run:
-            tools_doc.write_text(updated, encoding="utf-8")
+            tools_doc.write_text(updated, encoding="utf-8", newline="\n")
         print(f"  [OK] docs/TOOLS.md -> {new_version}")
 
     # 5. Export to GITHUB_OUTPUT if running in GitHub Actions
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output and Path(github_output).is_file():
-        with open(github_output, "a", encoding="utf-8") as f:
+        with open(github_output, "a", encoding="utf-8", newline="\n") as f:
             f.write(f"version={new_version}\n")
             f.write(f"tag=v{new_version}\n")
         print(

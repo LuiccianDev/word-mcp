@@ -78,7 +78,7 @@ def main() -> None:
 
     try:
         notes = extract_notes(changelog, target)
-        out_path.write_text(notes + "\n", encoding="utf-8")
+        out_path.write_text(notes + "\n", encoding="utf-8", newline="\n")
         print(f"Successfully extracted release notes to {out_path}")
     except Exception as exc:
         print(f"Error extracting release notes: {exc}", file=sys.stderr)
