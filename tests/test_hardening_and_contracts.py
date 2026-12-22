@@ -9,7 +9,6 @@ from unittest.mock import patch
 import docx as real_docx
 import pytest
 from docx import Document
-from fastmcp.exceptions import ToolError
 from PIL import Image
 
 from word_mcp.core.document_context import atomic_write_target, document_context
@@ -325,43 +324,61 @@ async def test_compound_rich_help_required_signatures_aliases_and_bool_guard(
     )
     assert header_res["status"] == "success"
 
-    with pytest.raises(ToolError, match="not both"):
-        await _call_tool(
-            server,
-            "word_format",
-            {
-                "action": "add_header",
-                "params": {
-                    "filename": str(doc_path),
-                    "file_path": str(doc_path),
-                    "text": "Conflict",
-                },
+    conflict_result = await server.call_tool(
+        "word_format",
+        {
+            "action": "add_header",
+            "params": {
+                "filename": str(doc_path),
+                "file_path": str(doc_path),
+                "text": "Conflict",
             },
-        )
+        },
+    )
+    assert conflict_result.is_error is True
+    assert isinstance(conflict_result.structured_content, dict)
+    _assert_canonical_error(
+        conflict_result.structured_content,
+        error_type="validation",
+        recoverable=False,
+    )
+    assert "not both" in conflict_result.structured_content["message"]
 
-    with pytest.raises(ToolError, match="Invalid type for 'level'"):
-        await _call_tool(
-            server,
-            "word_content",
-            {
-                "action": "add_heading",
-                "params": {"filename": str(doc_path), "text": "Title", "level": True},
-            },
-        )
+    bool_level_result = await server.call_tool(
+        "word_content",
+        {
+            "action": "add_heading",
+            "params": {"filename": str(doc_path), "text": "Title", "level": True},
+        },
+    )
+    assert bool_level_result.is_error is True
+    assert isinstance(bool_level_result.structured_content, dict)
+    _assert_canonical_error(
+        bool_level_result.structured_content,
+        error_type="validation",
+        recoverable=False,
+    )
+    assert "Invalid type for 'level'" in bool_level_result.structured_content["message"]
 
-    with pytest.raises(ToolError, match="Invalid type for 'width'"):
-        await _call_tool(
-            server,
-            "word_content",
-            {
-                "action": "add_picture",
-                "params": {
-                    "filename": str(doc_path),
-                    "image_path": str(tmp_path / "x.png"),
-                    "width": True,
-                },
+    bool_width_result = await server.call_tool(
+        "word_content",
+        {
+            "action": "add_picture",
+            "params": {
+                "filename": str(doc_path),
+                "image_path": str(tmp_path / "x.png"),
+                "width": True,
             },
-        )
+        },
+    )
+    assert bool_width_result.is_error is True
+    assert isinstance(bool_width_result.structured_content, dict)
+    _assert_canonical_error(
+        bool_width_result.structured_content,
+        error_type="validation",
+        recoverable=False,
+    )
+    assert "Invalid type for 'width'" in bool_width_result.structured_content["message"]
 
 
 @pytest.mark.asyncio

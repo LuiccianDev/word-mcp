@@ -45,6 +45,21 @@ _PARAM_ALIASES: dict[str, str] = dict(DEFAULT_PATH_ALIASES)
 _TYPE_ADAPTER_CACHE: dict[Any, TypeAdapter[Any]] = {}
 
 
+class _CompoundValidationError(ToolError):
+    """Compound dispatch validation error carrying actionable recovery metadata."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        suggestion: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.suggestion = suggestion
+        self.details = details
+
+
 def _format_type_name(annotation: Any) -> str:
     """Render a concise human-readable type name for error messages and help."""
     if annotation is inspect.Parameter.empty:
@@ -175,10 +190,18 @@ class ActionSpec:
                 allow_equal=False,
             )
         except WordValidationError as exc:
-            raise ToolError(f"{where}: {exc}") from exc
+            raise _CompoundValidationError(
+                f"{where}: {exc}",
+                suggestion=(
+                    exc.suggestion
+                    if getattr(exc, "suggestion", None)
+                    else "Provide only the canonical parameter name in params."
+                ),
+            ) from exc
 
     def _validate_param_keys(
         self,
+        group: str,
         where: str,
         params: dict[str, Any],
         valid_list: list[str],
@@ -189,9 +212,13 @@ class ActionSpec:
         if unknown:
             hints = "".join(_format_suggestion(key, valid_list) for key in unknown)
             valid_str = ", ".join(valid_list) or "none"
-            raise ToolError(
+            raise _CompoundValidationError(
                 f"{where}: unknown parameter(s) {unknown}.{hints} "
-                f"Valid parameters: {valid_str}."
+                f"Valid parameters: {valid_str}.",
+                suggestion=(
+                    f"Use only valid parameters ({valid_str}) or call {group} "
+                    f"with action='help' and params={{'action': '{self.name}'}}."
+                ),
             )
 
         for req_name in self.required:
@@ -201,21 +228,28 @@ class ActionSpec:
                     or "none"
                 )
                 opt_str = ", ".join(self.optional) or "none"
-                raise ToolError(
+                raise _CompoundValidationError(
                     f"{where}: missing required parameter '{req_name}'. "
-                    f"Required parameters: {req_str}. Optional parameters: {opt_str}."
+                    f"Required parameters: {req_str}. Optional parameters: {opt_str}.",
+                    suggestion=(
+                        f"Provide required parameter '{req_name}' in params, or call "
+                        f"{group} with action='help' and params={{'action': '{self.name}'}}."
+                    ),
                 )
 
     def _coerce_param_value(
-        self, where: str, param: inspect.Parameter, value: Any
+        self, group: str, where: str, param: inspect.Parameter, value: Any
     ) -> Any:
         """Validate bool-to-numeric guards and coerce a parameter value with Pydantic."""
         ann = self.hints.get(param.name, param.annotation)
         if _has_disallowed_bool(ann, value):
             expected = _format_type_name(ann)
-            raise ToolError(
+            raise _CompoundValidationError(
                 f"{where}: Invalid type for '{param.name}': "
-                f"expected {expected}, got bool"
+                f"expected {expected}, got bool",
+                suggestion=(
+                    f"Pass a {expected} value for '{param.name}' instead of a boolean."
+                ),
             )
         adapter = _get_type_adapter(ann)
         if adapter is None:
@@ -224,9 +258,13 @@ class ActionSpec:
             return adapter.validate_python(value)
         except PydanticValidationError as exc:
             expected = _format_type_name(ann)
-            raise ToolError(
+            raise _CompoundValidationError(
                 f"{where}: Invalid type for '{param.name}': "
-                f"expected {expected}, got {type(value).__name__}"
+                f"expected {expected}, got {type(value).__name__}",
+                suggestion=(
+                    f"Pass a valid {expected} value for '{param.name}', or call "
+                    f"{group} with action='help' and params={{'action': '{self.name}'}}."
+                ),
             ) from exc
 
     def bind_and_validate(
@@ -237,9 +275,11 @@ class ActionSpec:
         valid_list = [p.name for p in self.parameters]
         valid_names = set(valid_list)
         params = self._normalize_aliases(where, raw_params or {}, valid_names)
-        self._validate_param_keys(where, params, valid_list, valid_names)
+        self._validate_param_keys(group, where, params, valid_list, valid_names)
         return {
-            param.name: self._coerce_param_value(where, param, params[param.name])
+            param.name: self._coerce_param_value(
+                group, where, param, params[param.name]
+            )
             for param in self.parameters
             if param.name in params
         }
@@ -273,9 +313,13 @@ def _require_params_dict(
 ) -> dict[str, Any] | None:
     """Validate that optional `params` is a mapping before dispatching."""
     if raw_params is not None and not isinstance(raw_params, dict):
-        raise ToolError(
+        raise _CompoundValidationError(
             f"{group} action '{action}': `params` must be an object/dict, "
-            f"got {type(raw_params).__name__}"
+            f"got {type(raw_params).__name__}",
+            suggestion=(
+                "Pass `params` as a JSON object mapping parameter names to values, "
+                "or omit it."
+            ),
         )
     return raw_params
 
@@ -316,8 +360,12 @@ def _handle_help(
                 else ""
             )
             valid = ", ".join(sorted(actions))
-            raise ToolError(
-                f"Unknown action '{target}' for {group}.{suggestion} Valid: {valid}"
+            raise _CompoundValidationError(
+                f"Unknown action '{target}' for {group}.{suggestion} Valid: {valid}",
+                suggestion=(
+                    f"Choose a valid action ({valid}) or call {group} with "
+                    "action='help' and no params to inspect all actions."
+                ),
             )
         return {
             "tool": group,
@@ -333,8 +381,11 @@ def _handle_help(
             or not all(isinstance(name, str) and name in actions for name in subset)
         ):
             valid = ", ".join(sorted(actions))
-            raise ToolError(
-                f"{group} action 'help': `actions` must be a non-empty list of valid action names ({valid})."
+            raise _CompoundValidationError(
+                f"{group} action 'help': `actions` must be a non-empty list of valid action names ({valid}).",
+                suggestion=(
+                    f"Pass a non-empty list of valid action names in params['actions'] ({valid})."
+                ),
             )
         return _help_actions_payload(group, actions, subset)
 
@@ -356,9 +407,13 @@ async def _dispatch(
     if handler is None:
         valid = ", ".join(sorted(actions))
         suggestion = _format_suggestion(action, sorted(actions))
-        raise ToolError(
+        raise _CompoundValidationError(
             f"Unknown action '{action}' for {group}.{suggestion} "
-            f"Valid: {valid}. Call with action='help' for parameter details."
+            f"Valid: {valid}. Call with action='help' for parameter details.",
+            suggestion=(
+                f"Use one of the valid actions ({valid}) or call {group} with "
+                "action='help' to inspect available actions and parameters."
+            ),
         )
 
     spec = _get_action_spec(action, handler)
