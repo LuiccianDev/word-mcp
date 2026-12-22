@@ -119,7 +119,15 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Audit locked dependencies (pip-audit)
+      - name: Audit runtime dependencies (pip-audit)
         run: |
-          uv export --locked --all-groups --no-emit-project --quiet -o "$RUNNER_TEMP/requirements.txt"
-          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --disable-pip --require-hashes
+          uv export --locked --no-dev --no-emit-project --quiet -o "$RUNNER_TEMP/requirements-runtime.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements-runtime.txt" --disable-pip --require-hashes
+
+      - name: Audit all locked dependencies including dev (pip-audit)
+        run: |
+          # Temporary ignore for dev-only pillow 13.0.0 CVE-2026-137940 (ImageMath DIV_I/MOD_I):
+          # pillow 13.1.0 is not yet published on PyPI, and tests only call Image.new().save().
+          # Remove --ignore-vuln once pillow >= 13.1.0 is available and locked.
+          uv export --locked --all-groups --no-emit-project --quiet -o "$RUNNER_TEMP/requirements-all.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements-all.txt" --disable-pip --require-hashes --ignore-vuln CVE-2026-137940
