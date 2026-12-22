@@ -130,6 +130,34 @@ def render_compound_tools_table() -> str:
     return "\n".join(lines)
 
 
+def _normalize_optional_syntax(rendered: str) -> str:
+    """Normalize (typing.)Optional[X] to PEP 604 'X | None' across Python 3.11-3.14."""
+    markers = ("typing.Optional[", "Optional[")
+    changed = True
+    while changed:
+        changed = False
+        for marker in markers:
+            start = rendered.find(marker)
+            if start == -1:
+                continue
+            inner_start = start + len(marker)
+            depth = 1
+            pos = inner_start
+            while pos < len(rendered) and depth > 0:
+                ch = rendered[pos]
+                if ch == "[":
+                    depth += 1
+                elif ch == "]":
+                    depth -= 1
+                pos += 1
+            if depth == 0:
+                inner = rendered[inner_start : pos - 1]
+                rendered = f"{rendered[:start]}{inner} | None{rendered[pos:]}"
+                changed = True
+                break
+    return rendered
+
+
 def canonical_signature(fn: Callable[..., Any]) -> str:
     """Render a stable single-line signature for documentation."""
     sig = inspect.signature(fn, eval_str=True)
@@ -141,7 +169,9 @@ def canonical_signature(fn: Callable[..., Any]) -> str:
     ]
     cleaned_sig = sig.replace(parameters=cleaned_params)
     rendered = f"{fn.__name__}{cleaned_sig}"
-    return re.sub(r"(?<!typing\.)\bAny\b", "typing.Any", rendered)
+    rendered = re.sub(r"(?<!typing\.)\bAny\b", "typing.Any", rendered)
+    rendered = re.sub(r"(?<!typing\.)\bAnnotated\b", "typing.Annotated", rendered)
+    return _normalize_optional_syntax(rendered)
 
 
 def render_signature_block(fn: Callable[..., Any]) -> str:

@@ -468,7 +468,7 @@ def test_security_unc_share_root_and_incomplete_unc(
 
     monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
     with pytest.raises(SecurityError) as exc_info:
-        resolve_sandboxed_path("//onlyserver")
+        resolve_sandboxed_path(r"\\onlyserver")
     payload = ExceptionTool.handle_error(exc_info.value, operation="resolve")
     _assert_operation_error(
         payload,

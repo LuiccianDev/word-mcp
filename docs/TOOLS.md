@@ -49,7 +49,7 @@ These high-performance tools generate or modify documents in **1 single MCP call
 ### `build_document`
 
 ```python
-build_document(filename: str, title: str | None = None, author: str | None = None, preset: Optional[Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact']] = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, orientation: Optional[Literal['portrait', 'landscape']] = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[typing.Annotated[word_mcp.models.input_models.HeadingElement | word_mcp.models.input_models.ParagraphElement | word_mcp.models.input_models.TableElement | word_mcp.models.input_models.BulletListElement | word_mcp.models.input_models.NumberedListElement | word_mcp.models.input_models.PageBreakElement | word_mcp.models.input_models.CalloutElement | word_mcp.models.input_models.ImageElement | word_mcp.models.input_models.TocElement | word_mcp.models.input_models.ReferencesElement | word_mcp.models.input_models.TitleBlockElement, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] | None = None, page_size: Optional[Literal['letter', 'a4', 'legal', 'a5']] = None) -> dict[str, typing.Any]
+build_document(filename: str, title: str | None = None, author: str | None = None, preset: Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact'] | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, orientation: Literal['portrait', 'landscape'] | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, elements: list[typing.Annotated[word_mcp.models.input_models.HeadingElement | word_mcp.models.input_models.ParagraphElement | word_mcp.models.input_models.TableElement | word_mcp.models.input_models.BulletListElement | word_mcp.models.input_models.NumberedListElement | word_mcp.models.input_models.PageBreakElement | word_mcp.models.input_models.CalloutElement | word_mcp.models.input_models.ImageElement | word_mcp.models.input_models.TocElement | word_mcp.models.input_models.ReferencesElement | word_mcp.models.input_models.TitleBlockElement, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] | None = None, page_size: Literal['letter', 'a4', 'legal', 'a5'] | None = None) -> dict[str, typing.Any]
 ```
 
 Build a complete, professionally styled Word document in a single tool call with typography, margins, headers, footers, page numbers, headings, paragraphs, and tables.
@@ -91,7 +91,7 @@ Build a complete, professionally styled Word document in a single tool call with
 ### `create_from_markdown`
 
 ```python
-create_from_markdown(markdown_content: str, filename: str, title: str | None = None, author: str | None = None, preset: Optional[Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact']] = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: Optional[Literal['letter', 'a4', 'legal', 'a5']] = None) -> dict[str, typing.Any]
+create_from_markdown(markdown_content: str, filename: str, title: str | None = None, author: str | None = None, preset: Literal['modern', 'formal', 'report', 'academic', 'apa', 'compact'] | None = None, font_name: str | None = None, font_size: float | None = None, line_spacing: float | None = None, space_after: float | None = None, margins: word_mcp.models.input_models.PageMargins | None = None, header_text: str | None = None, footer_text: str | None = None, page_numbers: bool = False, page_size: Literal['letter', 'a4', 'legal', 'a5'] | None = None) -> dict[str, typing.Any]
 ```
 
 Quickly draft and format a Word document from structured markdown text in a single pass.
@@ -528,7 +528,7 @@ Create a custom style in a Word document.
 ### `format_table`
 
 ```python
-format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: Optional[Literal['none', 'single', 'double', 'thick']] = None, shading: list[list[str]] | None = None) -> dict[str, typing.Any]
+format_table(filename: str, table_index: int, has_header_row: bool | None = None, border_style: Literal['none', 'single', 'double', 'thick'] | None = None, shading: list[list[str]] | None = None) -> dict[str, typing.Any]
 ```
 
 Format a table with borders, shading, and structure options.
