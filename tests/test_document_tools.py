@@ -200,3 +200,169 @@ async def test_get_document_tables_metadata_and_paginated_rows(
 
     bad_idx = await document_tools.get_document_tables(str(doc_path), table_index=99)
     assert bad_idx["status"] == "error"
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_get_document_outline_default_limit_and_pagination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_document_outline defaults to 100 paragraphs and paginates cleanly."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "outline_2000.docx"
+    doc = Document()
+    for i in range(2000):
+        doc.add_paragraph(f"Paragraph {i}")
+    doc.save(doc_path)
+
+    first_page = await document_tools.get_document_outline(str(doc_path))
+    assert len(first_page["paragraphs"]) == 100
+    assert first_page["total_paragraphs"] == 2000
+    assert first_page["returned_paragraphs"] == 100
+    assert first_page["truncated"] is True
+    assert first_page["next_offset"] == 100
+    assert first_page["paragraphs"][0]["index"] == 0
+    assert first_page["paragraphs"][-1]["index"] == 99
+
+    second_page = await document_tools.get_document_outline(
+        str(doc_path), max_paragraphs=100, offset=first_page["next_offset"]
+    )
+    assert len(second_page["paragraphs"]) == 100
+    assert second_page["paragraphs"][0]["index"] == 100
+    assert second_page["next_offset"] == 200
+    assert second_page["truncated"] is True
+
+    last_page = await document_tools.get_document_outline(
+        str(doc_path), max_paragraphs=100, offset=1950
+    )
+    assert len(last_page["paragraphs"]) == 50
+    assert last_page["returned_paragraphs"] == 50
+    assert last_page["truncated"] is False
+    assert last_page["next_offset"] is None
+
+    # Input normalization: negative offset and max_paragraphs < 1
+    normalized = await document_tools.get_document_outline(
+        str(doc_path), max_paragraphs=0, offset=-10
+    )
+    assert normalized["returned_paragraphs"] == 1
+    assert normalized["paragraphs"][0]["index"] == 0
+    assert normalized["truncated"] is True
+    assert normalized["next_offset"] == 1
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_get_document_outline_headings_only_retains_tables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test headings_only=True returns only heading paragraphs while keeping tables."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "headings_and_tables.docx"
+    doc = Document()
+    doc.add_heading("Section One", level=1)
+    doc.add_paragraph("Body paragraph one.")
+    doc.add_heading("Subsection 1.1", level=2)
+    doc.add_paragraph("Body paragraph two.")
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "Col A"
+    table.cell(0, 1).text = "Col B"
+    doc.save(doc_path)
+
+    res = await document_tools.get_document_outline(str(doc_path), headings_only=True)
+    assert [p["text"] for p in res["paragraphs"]] == ["Section One", "Subsection 1.1"]
+    assert all(p["style"].startswith("Heading") for p in res["paragraphs"])
+    assert res["total_paragraphs"] == 2
+    assert res["returned_paragraphs"] == 2
+    assert res["truncated"] is False
+    assert res["next_offset"] is None
+    assert len(res["tables"]) == 1
+    assert res["tables"][0]["rows"] == 2
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_get_document_text_truncation_and_lossless_pagination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test get_document_text truncates at max_chars and reassembles without loss."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "long_text.docx"
+    doc = Document()
+    expected_lines = [f"Line {i:03d}: " + ("a" * 40) for i in range(20)]
+    for line in expected_lines:
+        doc.add_paragraph(line)
+    doc.save(doc_path)
+    expected_full_text = "\n".join(expected_lines)
+
+    chunks: list[str] = []
+    offset = 0
+    while True:
+        res = await document_tools.get_document_text(
+            str(doc_path), max_chars=250, offset=offset
+        )
+        assert res["status"] == "success"
+        assert res["total_chars"] == len(expected_full_text)
+        assert res["returned_chars"] == len(res["text"])
+        chunks.append(res["text"])
+        if not res["truncated"]:
+            assert res["next_offset"] is None
+            break
+        assert res["next_offset"] == offset + res["returned_chars"]
+        offset = res["next_offset"]
+
+    assert "".join(chunks) == expected_full_text
+
+    # Negative offset and max_chars < 1 normalize cleanly
+    edge = await document_tools.get_document_text(str(doc_path), max_chars=0, offset=-5)
+    assert edge["returned_chars"] == 1
+    assert edge["text"] == expected_full_text[0]
+    assert edge["truncated"] is True
+    assert edge["next_offset"] == 1
+
+    # Past-end offset returns empty slice without truncation
+    past_end = await document_tools.get_document_text(
+        str(doc_path), max_chars=100, offset=len(expected_full_text) + 10
+    )
+    assert past_end["text"] == ""
+    assert past_end["returned_chars"] == 0
+    assert past_end["truncated"] is False
+    assert past_end["next_offset"] is None
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_list_available_documents_lazy_resolution_on_500_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test list_available_documents only resolves and stats files needed for the page."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    for i in range(500):
+        (tmp_path / f"doc_{i:04d}.docx").write_bytes(b"placeholder")
+    # Temporary file and symlink must be skipped before resolution
+    (tmp_path / "~$temp.docx").write_bytes(b"temp")
+    symlink_target = tmp_path / "doc_0000.docx"
+    (tmp_path / "aaa_symlink.docx").symlink_to(symlink_target)
+
+    original_resolve = document_tools.resolve_sandboxed_path
+    resolve_calls: list[str] = []
+
+    def spy_resolve(path: str) -> Path:
+        resolve_calls.append(path)
+        return original_resolve(path)
+
+    monkeypatch.setattr(document_tools, "resolve_sandboxed_path", spy_resolve)
+
+    result = await document_tools.list_available_documents(
+        directory=str(tmp_path), page=1, page_size=20
+    )
+    assert result["status"] == "success"
+    assert len(result["documents"]) == 20
+    assert result["pagination"] == {
+        "page": 1,
+        "page_size": 20,
+        "total": 500,
+        "has_more": True,
+    }
+    assert result["documents"][0]["name"] == "doc_0000.docx"
+    assert result["documents"][-1]["name"] == "doc_0019.docx"
+    assert len(resolve_calls) == 20
+    assert all(
+        "aaa_symlink.docx" not in p and "~$temp.docx" not in p for p in resolve_calls
+    )

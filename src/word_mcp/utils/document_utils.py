@@ -16,8 +16,21 @@ from word_mcp.core.document_context import atomic_write_target
 from word_mcp.exception import FileOperationError
 
 
-def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
-    """Extract all non-empty paragraph and table text from an open Document."""
+DEFAULT_DOCUMENT_TEXT_MAX_CHARS = 20_000
+MAX_DOCUMENT_TEXT_CHARS = 50_000
+DEFAULT_OUTLINE_MAX_PARAGRAPHS = 100
+MAX_OUTLINE_PARAGRAPHS = 1000
+
+
+def core_extract_document_text(
+    doc: DocumentType,
+    max_chars: int = DEFAULT_DOCUMENT_TEXT_MAX_CHARS,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Extract non-empty paragraph and table text from an open Document with pagination."""
+    safe_offset = max(0, int(offset))
+    char_limit = min(max(1, int(max_chars)), MAX_DOCUMENT_TEXT_CHARS)
+
     text_parts: list[str] = []
 
     for paragraph in doc.paragraphs:
@@ -31,27 +44,65 @@ def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
                     if paragraph.text.strip():
                         text_parts.append(paragraph.text)
 
-    return {"status": "success", "text": "\n".join(text_parts)}
+    full_text = "\n".join(text_parts)
+    total_chars = len(full_text)
+    sliced_text = full_text[safe_offset : safe_offset + char_limit]
+    returned_chars = len(sliced_text)
+    truncated = (safe_offset + returned_chars) < total_chars
+    next_offset = safe_offset + returned_chars if truncated else None
+
+    return {
+        "status": "success",
+        "text": sliced_text,
+        "total_chars": total_chars,
+        "returned_chars": returned_chars,
+        "truncated": truncated,
+        "next_offset": next_offset,
+    }
 
 
-def core_get_document_structure(doc: DocumentType) -> dict[str, Any]:
-    """Extract paragraph and table structure previews from an open Document."""
-    structure: dict[str, list[dict[str, Any]]] = {"paragraphs": [], "tables": []}
+def core_get_document_structure(
+    doc: DocumentType,
+    max_paragraphs: int = DEFAULT_OUTLINE_MAX_PARAGRAPHS,
+    offset: int = 0,
+    headings_only: bool = False,
+) -> dict[str, Any]:
+    """Extract paginated paragraph and table structure previews from an open Document."""
+    safe_offset = max(0, int(offset))
+    para_limit = min(max(1, int(max_paragraphs)), MAX_OUTLINE_PARAGRAPHS)
+
+    paragraphs: list[dict[str, Any]] = []
+    tables: list[dict[str, Any]] = []
+    matched_count = 0
+    slice_end = safe_offset + para_limit
 
     for para_idx, paragraph in enumerate(doc.paragraphs):
-        if not paragraph.text.strip():
+        text = paragraph.text
+        if not text.strip():
             continue
 
-        preview_text = paragraph.text[:100] + (
-            "..." if len(paragraph.text) > 100 else ""
-        )
-        structure["paragraphs"].append(
-            {
-                "index": para_idx,
-                "text": preview_text,
-                "style": paragraph.style.name if paragraph.style else "Normal",
-            }
-        )
+        if headings_only:
+            p_pr = paragraph._p.pPr
+            if p_pr is None or p_pr.pStyle is None:
+                continue
+            style_name = paragraph.style.name if paragraph.style else "Normal"
+            if not style_name.startswith("Heading"):
+                continue
+        else:
+            style_name = ""
+
+        if safe_offset <= matched_count < slice_end:
+            if not headings_only:
+                style_name = paragraph.style.name if paragraph.style else "Normal"
+            preview_text = text[:100] + ("..." if len(text) > 100 else "")
+            paragraphs.append(
+                {
+                    "index": para_idx,
+                    "text": preview_text,
+                    "style": style_name,
+                }
+            )
+        matched_count += 1
 
     for table_idx, table in enumerate(doc.tables):
         table_data: dict[str, Any] = {
@@ -78,21 +129,46 @@ def core_get_document_structure(doc: DocumentType) -> dict[str, Any]:
 
             if row_data:
                 table_data["preview"].append(row_data)
-        structure["tables"].append(table_data)
+        tables.append(table_data)
 
-    return structure
+    returned_paragraphs = len(paragraphs)
+    truncated = (safe_offset + returned_paragraphs) < matched_count
+    next_offset = safe_offset + returned_paragraphs if truncated else None
+
+    return {
+        "paragraphs": paragraphs,
+        "tables": tables,
+        "total_paragraphs": matched_count,
+        "returned_paragraphs": returned_paragraphs,
+        "truncated": truncated,
+        "next_offset": next_offset,
+    }
 
 
-def extract_document_text(filename: str) -> dict[str, Any]:
-    """Extract all text from a Word document in a single open."""
+def extract_document_text(
+    filename: str,
+    max_chars: int = DEFAULT_DOCUMENT_TEXT_MAX_CHARS,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Extract text from a Word document in a single open with optional pagination."""
     doc = Document(filename)
-    return core_extract_document_text(doc)
+    return core_extract_document_text(doc, max_chars=max_chars, offset=offset)
 
 
-def get_document_structure(filename: str) -> dict[str, Any]:
-    """Get the structure of a Word document in a single open."""
+def get_document_structure(
+    filename: str,
+    max_paragraphs: int = DEFAULT_OUTLINE_MAX_PARAGRAPHS,
+    offset: int = 0,
+    headings_only: bool = False,
+) -> dict[str, Any]:
+    """Get the structure of a Word document in a single open with optional pagination."""
     doc = Document(filename)
-    return core_get_document_structure(doc)
+    return core_get_document_structure(
+        doc,
+        max_paragraphs=max_paragraphs,
+        offset=offset,
+        headings_only=headings_only,
+    )
 
 
 def create_document_copy(

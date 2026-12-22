@@ -24,6 +24,8 @@ from word_mcp.core.document_context import document_context
 from word_mcp.core.tables import core_get_tables
 from word_mcp.exception import ConfigurationError, SecurityError, ValidationError
 from word_mcp.utils.document_utils import (
+    DEFAULT_DOCUMENT_TEXT_MAX_CHARS,
+    DEFAULT_OUTLINE_MAX_PARAGRAPHS,
     core_extract_document_text,
     core_get_document_structure,
 )
@@ -75,20 +77,32 @@ async def get_document_info(
 
 @validate_docx_read("filename", operation="get document text")
 async def get_document_text(
-    filename: str, response_format: str = "markdown"
+    filename: str,
+    response_format: str = "markdown",
+    max_chars: int = DEFAULT_DOCUMENT_TEXT_MAX_CHARS,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """Extract all text from a Word document."""
+    """Extract text from a Word document with optional character pagination."""
     with document_context(filename, mode="read") as doc:
-        return core_extract_document_text(doc)
+        return core_extract_document_text(doc, max_chars=max_chars, offset=offset)
 
 
 @validate_docx_read("filename", operation="get document outline")
 async def get_document_outline(
-    filename: str, response_format: str = "markdown"
+    filename: str,
+    response_format: str = "markdown",
+    max_paragraphs: int = DEFAULT_OUTLINE_MAX_PARAGRAPHS,
+    offset: int = 0,
+    headings_only: bool = False,
 ) -> dict[str, Any]:
-    """Get the structure of a Word document."""
+    """Get the structure of a Word document with optional pagination and heading filtering."""
     with document_context(filename, mode="read") as doc:
-        return core_get_document_structure(doc)
+        return core_get_document_structure(
+            doc,
+            max_paragraphs=max_paragraphs,
+            offset=offset,
+            headings_only=headings_only,
+        )
 
 
 @tool_boundary(
@@ -120,7 +134,7 @@ async def list_available_documents(
             "No accessible directories found in MCP configuration."
         )
 
-    all_documents = []
+    candidates: list[tuple[str, os.DirEntry[str]]] = []
     for search_dir in search_directories:
         if not os.path.exists(search_dir):
             continue
@@ -130,39 +144,55 @@ async def list_available_documents(
             )
             continue
 
+        dir_candidates: list[os.DirEntry[str]] = []
         try:
-            entries = os.listdir(search_dir)
+            with os.scandir(search_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if not name.lower().endswith(".docx") or name.startswith("~$"):
+                        continue
+                    try:
+                        if entry.is_symlink() or not entry.is_file(
+                            follow_symlinks=False
+                        ):
+                            continue
+                    except OSError:
+                        continue
+                    dir_candidates.append(entry)
         except OSError as exc:
             logger.warning(
                 "Unable to list documents in directory '%s': %s", search_dir, exc
             )
             continue
 
-        docx_files = [
-            f for f in entries if f.lower().endswith(".docx") and not f.startswith("~$")
-        ]
-        for file in sorted(docx_files):
-            file_path = os.path.join(search_dir, file)
-            if os.path.islink(file_path) or not os.path.isfile(file_path):
-                continue
-            try:
-                resolved = resolve_sandboxed_path(file_path)
-                size_kb = os.path.getsize(resolved) / 1024
-            except (OSError, SecurityError, ValidationError):
-                continue
-            all_documents.append(
-                {
-                    "name": file,
-                    "path": str(resolved),
-                    "size_kb": round(size_kb, 2),
-                    "source_directory": search_dir,
-                }
-            )
+        dir_candidates.sort(key=lambda entry: entry.name)
+        candidates.extend((search_dir, entry) for entry in dir_candidates)
 
-    total_documents = len(all_documents)
     offset = (page - 1) * page_size
-    paginated_documents = all_documents[offset : offset + page_size]
-    has_more = offset + page_size < total_documents
+    paginated_documents: list[dict[str, Any]] = []
+    skipped_count = 0
+    next_idx = offset
+
+    while next_idx < len(candidates) and len(paginated_documents) < page_size:
+        search_dir, entry = candidates[next_idx]
+        next_idx += 1
+        try:
+            resolved = resolve_sandboxed_path(entry.path)
+            size_kb = entry.stat(follow_symlinks=False).st_size / 1024
+        except (OSError, SecurityError, ValidationError):
+            skipped_count += 1
+            continue
+        paginated_documents.append(
+            {
+                "name": entry.name,
+                "path": str(resolved),
+                "size_kb": round(size_kb, 2),
+                "source_directory": search_dir,
+            }
+        )
+
+    total_documents = len(candidates) - skipped_count
+    has_more = next_idx < len(candidates)
 
     return {
         "status": "success",

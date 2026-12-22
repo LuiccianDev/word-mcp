@@ -52,7 +52,10 @@ def test_get_document_outline_documents_paragraphs_and_tables() -> None:
     body = section("get_document_outline")
     assert "`paragraphs`" in body
     assert "`tables`" in body
-    assert "headings" not in body.lower()
+    assert "`headings_only`" in body
+    assert "`truncated`" in body
+    assert "`next_offset`" in body
+    assert "no heading tree" in body.lower()
 
 
 def test_get_document_info_documents_properties_and_page_count_limitation() -> None:

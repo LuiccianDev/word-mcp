@@ -453,3 +453,69 @@ async def test_compound_word_content_batch_edit(
     )
     assert res["status"] == "success"
     assert res["applied_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_compound_word_document_exposes_outline_and_text_pagination(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    server = create_server()
+
+    help_res = await _call_tool(server, "word_document", {"action": "help"})
+    outline_opt = help_res["actions"]["outline"]["optional"]
+    assert set(outline_opt) >= {"max_paragraphs", "offset", "headings_only"}
+    assert outline_opt["max_paragraphs"]["default"] == 100
+    assert outline_opt["offset"]["default"] == 0
+    assert outline_opt["headings_only"]["default"] is False
+
+    text_opt = help_res["actions"]["text"]["optional"]
+    assert set(text_opt) >= {"max_chars", "offset"}
+    assert text_opt["max_chars"]["default"] == 20000
+    assert text_opt["offset"]["default"] == 0
+
+    doc_path = str(tmp_path / "compound_paginated.docx")
+    await _call_tool(
+        server,
+        "build_document",
+        {
+            "filename": doc_path,
+            "elements": [
+                {"type": "heading", "text": "Chapter 1", "level": 1},
+                {"type": "paragraph", "text": "Body text one."},
+                {"type": "heading", "text": "Chapter 2", "level": 1},
+                {"type": "paragraph", "text": "Body text two."},
+            ],
+        },
+    )
+
+    outline_res = await _call_tool(
+        server,
+        "word_document",
+        {
+            "action": "outline",
+            "params": {
+                "filename": doc_path,
+                "headings_only": True,
+                "max_paragraphs": 1,
+            },
+        },
+    )
+    assert [p["text"] for p in outline_res["paragraphs"]] == ["Chapter 1"]
+    assert outline_res["total_paragraphs"] == 2
+    assert outline_res["truncated"] is True
+    assert outline_res["next_offset"] == 1
+
+    text_res = await _call_tool(
+        server,
+        "word_document",
+        {
+            "action": "text",
+            "params": {"filename": doc_path, "max_chars": 10, "offset": 0},
+        },
+    )
+    assert text_res["status"] == "success"
+    assert text_res["returned_chars"] == 10
+    assert text_res["truncated"] is True
+    assert text_res["next_offset"] == 10

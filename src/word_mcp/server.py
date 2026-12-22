@@ -128,17 +128,20 @@ def create_server() -> FastMCP:
         tool_naming_section = (
             "Mode: `compound` (9 tools). Prefer single-pass `build_document`, "
             "`create_from_markdown`, and `batch_add_content` for generation; "
-            "for large documents inspect with `word_document` actions (`outline`, "
-            "`read_range`, `get_tables`) and batch edits with `word_content` "
-            "(`batch_edit`). Pass args in `params`; call `action='help'` (no `params`) "
-            "to inspect all action schemas in one call."
+            "for large documents inspect with `word_document` actions (`outline` "
+            "with `headings_only=True` or `offset`/`max_paragraphs`, `read_range`, "
+            "`get_tables`, or paginated `text` with `offset`/`max_chars`) and batch "
+            "edits with `word_content` (`batch_edit`). Pass args in `params`; call "
+            "`action='help'` (no `params`) to inspect all action schemas in one call."
         )
     else:
         tool_naming_section = (
             "Mode: `full` (40 unprefixed tools, registered once each). "
             "Prefer `build_document`, `create_from_markdown`, and `batch_add_content`; "
-            "for large documents inspect with `get_document_outline` and "
-            "`find_text_in_document` before calling `get_document_text`."
+            "for large documents inspect with `get_document_outline` (`headings_only=True` "
+            "or `offset`/`max_paragraphs`), `read_document_range`, and "
+            "`find_text_in_document` before calling paginated `get_document_text` "
+            "(`offset`/`max_chars`)."
         )
 
     @asynccontextmanager

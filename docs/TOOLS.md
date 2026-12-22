@@ -181,38 +181,43 @@ Get metadata and properties of a Word document.
 ### `get_document_text`
 
 ```python
-get_document_text(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_text(filename: str, response_format: str = 'markdown', max_chars: int = 20000, offset: int = 0) -> dict[str, typing.Any]
 ```
 
-Extract all text from a Word document.
+Extract text from a Word document with optional character pagination.
 
 **Parameters:**
 
 - `filename` (str): Path to the Word document
 - `response_format` (str, optional): Format of response - "markdown" for human-readable or "json" for structured data (default: "markdown")
+- `max_chars` (int, optional): Maximum number of characters to return (default: 20000, max: 50000)
+- `offset` (int, optional): Starting character offset for pagination (default: 0)
 
 **Returns:**
 
-- dict: Contains `status` and `text` (returns `{"status", "text"}`).
+- dict: Contains `status`, `text`, `total_chars`, `returned_chars`, `truncated`, and `next_offset`.
 
 ---
 
 ### `get_document_outline`
 
 ```python
-get_document_outline(filename: str, response_format: str = 'markdown') -> dict[str, typing.Any]
+get_document_outline(filename: str, response_format: str = 'markdown', max_paragraphs: int = 100, offset: int = 0, headings_only: bool = False) -> dict[str, typing.Any]
 ```
 
-Get the structure/outline of a Word document including paragraphs and tables.
+Get the structure/outline of a Word document including paginated paragraphs and tables.
 
 **Parameters:**
 
 - `filename` (str): Path to the Word document
 - `response_format` (str, optional): Format of response - "markdown" for human-readable or "json" for structured data (default: "markdown")
+- `max_paragraphs` (int, optional): Maximum number of paragraph entries to return (default: 100, max: 1000)
+- `offset` (int, optional): Starting offset among matching non-empty paragraphs (default: 0)
+- `headings_only` (bool, optional): When `True`, include only paragraphs with a `Heading` style while retaining `tables` (default: `False`)
 
 **Returns:**
 
-- dict: Returns `paragraphs` and `tables` (`{"paragraphs": [{"index", "text", "style"}], "tables": [{"index", "rows", "columns", "preview"}]}`). Paragraph text is truncated to 100 characters plus `...`. Tables include a 3x3 cell preview. There is no heading tree and no `status` key on success.
+- dict: Returns `paragraphs`, `tables`, `total_paragraphs`, `returned_paragraphs`, `truncated`, and `next_offset` (`{"paragraphs": [{"index", "text", "style"}], "tables": [{"index", "rows", "columns", "preview"}], ...}`). Paragraph text is truncated to 100 characters plus `...`. Tables include a 3x3 cell preview. There is no heading tree and no `status` key on success.
 
 ---
 
