@@ -5,6 +5,7 @@ This module provides functionality for document lifecycle management,
 including creation, copying, merging, and conversion.
 """
 
+import contextlib
 import os
 import platform
 import re
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
+from pathlib import Path
 from re import Pattern
 from typing import Any
 
@@ -28,7 +30,11 @@ from word_mcp.core.styles import (
     ensure_table_style,
 )
 from word_mcp.core.tables import copy_table
-from word_mcp.exception import ConfigurationError, DocumentProcessingError
+from word_mcp.exception import (
+    ConfigurationError,
+    DocumentProcessingError,
+    FileOperationError,
+)
 from word_mcp.utils.document_utils import ensure_docx_extension
 
 
@@ -181,22 +187,36 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
         output_filename = os.path.abspath(output_filename)
 
     output_dir = os.path.dirname(output_filename) or os.path.abspath(".")
-    os.makedirs(output_dir, exist_ok=True)
-
     system = platform.system()
 
     if system == "Windows":
         try:
             from docx2pdf import convert
-
-            convert(filename, output_filename)
-            return output_filename
         except ImportError as exc:
             raise ConfigurationError(
                 "docx2pdf is required for PDF conversion on Windows.",
                 suggestion="Install docx2pdf and ensure Microsoft Word is available.",
             ) from exc
+
+        missing_dirs: list[Path] = []
+        cursor = Path(output_dir)
+        while not cursor.exists() and cursor != cursor.parent:
+            missing_dirs.append(cursor)
+            cursor = cursor.parent
+
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+            convert(filename, output_filename)
+            return output_filename
+        except FileOperationError:
+            for created_dir in missing_dirs:
+                with contextlib.suppress(OSError):
+                    created_dir.rmdir()
+            raise
         except Exception as exc:
+            for created_dir in missing_dirs:
+                with contextlib.suppress(OSError):
+                    created_dir.rmdir()
             raise DocumentProcessingError(
                 f"PDF conversion failed: {exc}",
                 suggestion="Verify Microsoft Word is available and the document is not locked.",
@@ -213,7 +233,7 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
         for cmd_name in lo_commands:
             try:
                 with tempfile.TemporaryDirectory(
-                    dir=output_dir, prefix=".word_mcp_pdf_"
+                    prefix=".word_mcp_pdf_"
                 ) as staging_dir:
                     cmd = [
                         cmd_name,
@@ -237,7 +257,8 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                             "LibreOffice exited cleanly without producing a PDF output file."
                         )
 
-                    os.replace(staged_pdf, output_filename)
+                    with atomic_write_target(output_filename) as tmp_path:
+                        shutil.copy2(staged_pdf, str(tmp_path))
                 return output_filename
             except (subprocess.SubprocessError, FileNotFoundError) as exc:
                 last_error = exc
@@ -245,14 +266,26 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
 
         try:
             from docx2pdf import convert
-
-            convert(filename, output_filename)
-            return output_filename
         except ImportError as exc:
             raise ConfigurationError(
                 f"PDF conversion requires LibreOffice or docx2pdf ({last_error}).",
                 suggestion="Install LibreOffice or docx2pdf to enable PDF export.",
             ) from exc
+
+        try:
+            with tempfile.TemporaryDirectory(prefix=".word_mcp_pdf_") as staging_dir:
+                staged_pdf = os.path.join(staging_dir, "output.pdf")
+                convert(filename, staged_pdf)
+                if not os.path.isfile(staged_pdf):
+                    raise DocumentProcessingError(
+                        "docx2pdf exited cleanly without producing a PDF output file.",
+                        suggestion="Verify LibreOffice or Microsoft Word is installed and accessible.",
+                    )
+                with atomic_write_target(output_filename) as tmp_path:
+                    shutil.copy2(staged_pdf, str(tmp_path))
+            return output_filename
+        except (DocumentProcessingError, FileOperationError):
+            raise
         except Exception as exc:
             raise DocumentProcessingError(
                 f"PDF conversion failed. LibreOffice error: {last_error}. Fallback error: {exc}",

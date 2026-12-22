@@ -154,14 +154,20 @@ def _fast_check_ooxml_zip(path: Path) -> None:
 
 
 def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
-    """Check if a file is writeable or can be created in its parent directory."""
+    """Check if a file is writeable or can be created without mutating disk."""
     try:
         path = Path(path_value).resolve()
-        parent = path.parent
-        if not parent.exists():
-            return False, f"Parent directory '{parent}' does not exist."
-        if not os.access(parent, os.W_OK):
-            return False, f"Parent directory '{parent}' is not writeable."
+        ancestor: Path | None = None
+        for candidate in path.parents:
+            if candidate.exists() or candidate.is_symlink():
+                ancestor = candidate
+                break
+        if ancestor is None:
+            return False, f"Parent directory '{path.parent}' does not exist."
+        if not ancestor.is_dir():
+            return False, f"Parent path '{ancestor}' is not a directory."
+        if not os.access(ancestor, os.W_OK):
+            return False, f"Parent directory '{ancestor}' is not writeable."
         if path.exists() and not os.access(path, os.W_OK):
             return False, f"File '{path}' is not writeable."
         return True, ""
@@ -234,7 +240,6 @@ def validate_path(
                 suggestion=f"Provide a file path rather than a directory for '{param_name}'.",
                 details={"param": param_name},
             )
-        resolved.parent.mkdir(parents=True, exist_ok=True)
         if policy.require_writeable:
             _ensure_writeable(resolved)
         return resolved

@@ -950,3 +950,195 @@ async def test_tools_and_list_available_documents_support_relative_and_tilde_pat
     assert "WORD_MCP_DIRS" in instructions
     assert "first directory" in instructions
     assert "`~`" in instructions
+
+
+
+
+@pytest.mark.asyncio
+async def test_rejected_create_tools_leave_no_orphan_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed_dir = tmp_path / "allowed"
+    outside_dir = tmp_path / "outside"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed_dir))
+
+    inside_doc = allowed_dir / "source.docx"
+    Document().save(inside_doc)
+    outside_doc = outside_dir / "secret.docx"
+    Document().save(outside_doc)
+    outside_img = outside_dir / "escape.png"
+    Image.new("RGB", (10, 10), color="red").save(outside_img)
+
+    # 1. merge_documents with nested target and out-of-sandbox source
+    merge_nested = allowed_dir / "should_not_exist" / "nested" / "merged.docx"
+    merge_res = await document_tools.merge_documents(
+        str(merge_nested), [str(inside_doc), str(outside_doc)]
+    )
+    _assert_canonical_error(
+        merge_res, error_type="security_violation", recoverable=False
+    )
+    assert not (allowed_dir / "should_not_exist").exists()
+
+    # 2. build_document with nested target and invalid elements
+    build_invalid_nested = allowed_dir / "bad_elements" / "sub" / "out.docx"
+    build_invalid_res = await batch_tools.build_document(
+        filename=str(build_invalid_nested),
+        elements=[{"type": "nonexistent_element_type", "text": "x"}],
+    )
+    _assert_canonical_error(
+        build_invalid_res, error_type="validation", recoverable=False
+    )
+    assert not (allowed_dir / "bad_elements").exists()
+
+    # 3. build_document with nested target and out-of-sandbox image
+    build_img_nested = allowed_dir / "bad_img" / "sub" / "out.docx"
+    build_img_res = await batch_tools.build_document(
+        filename=str(build_img_nested),
+        elements=[{"type": "image", "path": str(outside_img)}],
+    )
+    _assert_canonical_error(
+        build_img_res, error_type="security_violation", recoverable=False
+    )
+    assert not (allowed_dir / "bad_img").exists()
+
+    # 4. convert_to_pdf on Linux when LibreOffice and docx2pdf both fail
+    pdf_nested_linux = allowed_dir / "pdf_fail_linux" / "deep" / "out.pdf"
+    with (
+        patch("platform.system", return_value="Linux"),
+        patch(
+            "word_mcp.core.document.subprocess.run",
+            side_effect=FileNotFoundError("libreoffice not found"),
+        ),
+        patch(
+            "docx2pdf.convert",
+            side_effect=RuntimeError("docx2pdf unavailable"),
+        ),
+    ):
+        pdf_res = await document_tools.convert_to_pdf(
+            str(inside_doc), str(pdf_nested_linux)
+        )
+    _assert_canonical_error(pdf_res, error_type="document_processing", recoverable=True)
+    assert not (allowed_dir / "pdf_fail_linux").exists()
+
+    # 5. convert_to_pdf on Windows when docx2pdf fails
+    pdf_nested_win = allowed_dir / "pdf_fail_win" / "deep" / "out.pdf"
+    with (
+        patch("platform.system", return_value="Windows"),
+        patch("docx2pdf.convert", side_effect=RuntimeError("Word not installed")),
+    ):
+        pdf_win_res = await document_tools.convert_to_pdf(
+            str(inside_doc), str(pdf_nested_win)
+        )
+    _assert_canonical_error(
+        pdf_win_res, error_type="document_processing", recoverable=True
+    )
+    assert not (allowed_dir / "pdf_fail_win").exists()
+
+
+@pytest.mark.asyncio
+async def test_valid_create_tools_create_nested_directories_at_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed_dir))
+
+    # 1. create_document
+    created_target = allowed_dir / "nest_create" / "a" / "doc.docx"
+    create_res = await document_tools.create_document(str(created_target))
+    assert create_res["status"] == "success"
+    assert created_target.is_file()
+
+    # 2. copy_document
+    copied_target = allowed_dir / "nest_copy" / "b" / "copied.docx"
+    copy_res = await document_tools.copy_document(
+        str(created_target), str(copied_target)
+    )
+    assert copy_res["status"] == "success"
+    assert copied_target.is_file()
+
+    # 3. merge_documents
+    merged_target = allowed_dir / "nest_merge" / "c" / "merged.docx"
+    merge_res = await document_tools.merge_documents(
+        str(merged_target), [str(created_target), str(copied_target)]
+    )
+    assert merge_res["status"] == "success"
+    assert merged_target.is_file()
+
+    # 4. build_document
+    built_target = allowed_dir / "nest_build" / "d" / "built.docx"
+    build_res = await batch_tools.build_document(
+        filename=str(built_target),
+        elements=[{"type": "paragraph", "text": "Built in nested dir"}],
+    )
+    assert build_res["status"] == "success"
+    assert built_target.is_file()
+
+    # 5. create_from_markdown
+    md_target = allowed_dir / "nest_md" / "e" / "from_md.docx"
+    md_res = await batch_tools.create_from_markdown(
+        markdown_content="# Title\n\nBody text.",
+        filename=str(md_target),
+    )
+    assert md_res["status"] == "success"
+    assert md_target.is_file()
+
+    # 6. convert_to_pdf (Linux LibreOffice path stages in system temp dir, commits atomically)
+    pdf_target = allowed_dir / "nest_pdf" / "f" / "exported.pdf"
+
+    def fake_lo_run(cmd: list[str], **_kwargs: Any) -> None:
+        outdir = Path(cmd[cmd.index("--outdir") + 1])
+        # Verify staging dir is NOT inside the not-yet-created output directory
+        assert not (allowed_dir / "nest_pdf").exists()
+        src_stem = Path(cmd[-1]).stem
+        (outdir / f"{src_stem}.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+
+    with (
+        patch("platform.system", return_value="Linux"),
+        patch("word_mcp.core.document.subprocess.run", side_effect=fake_lo_run),
+    ):
+        pdf_res = await document_tools.convert_to_pdf(
+            str(created_target), str(pdf_target)
+        )
+    assert pdf_res["status"] == "success"
+    assert pdf_target.is_file()
+    assert pdf_target.read_bytes().startswith(b"%PDF-1.4")
+
+
+@pytest.mark.asyncio
+async def test_create_tools_reject_file_ancestor_and_readonly_ancestor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed_dir))
+
+    # Existing regular file used as an ancestor directory
+    blocker_file = allowed_dir / "not_a_dir"
+    blocker_file.write_text("regular file", encoding="utf-8")
+
+    file_ancestor_target = blocker_file / "nested" / "doc.docx"
+    res_file_ancestor = await document_tools.create_document(str(file_ancestor_target))
+    _assert_canonical_error(
+        res_file_ancestor, error_type="file_operation", recoverable=True
+    )
+    assert blocker_file.is_file()
+
+    # Read-only ancestor directory (skip when running as root on POSIX)
+    if os.name == "posix" and os.geteuid() != 0:
+        readonly_dir = allowed_dir / "readonly_ancestor"
+        readonly_dir.mkdir()
+        readonly_dir.chmod(0o555)
+        try:
+            ro_target = readonly_dir / "nested" / "doc.docx"
+            res_ro = await document_tools.create_document(str(ro_target))
+            _assert_canonical_error(
+                res_ro, error_type="file_operation", recoverable=True
+            )
+            assert not (readonly_dir / "nested").exists()
+        finally:
+            readonly_dir.chmod(0o755)
