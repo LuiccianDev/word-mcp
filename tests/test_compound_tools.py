@@ -73,8 +73,11 @@ async def test_explicit_full_or_granular_mode(
     monkeypatch.setenv("WORD_MCP_TOOLS", mode)
     server = create_server()
     names = await _tool_names(server)
-    assert len(names) == 40
+    assert len(names) == 43
     assert "create_document" in names
+    assert "read_document_range" in names
+    assert "get_document_tables" in names
+    assert "batch_edit_document" in names
     assert "word_document" not in names
 
 
@@ -96,7 +99,7 @@ async def test_legacy_word_mcp_tool_mode_fallback_and_precedence(
     monkeypatch.delenv("WORD_MCP_TOOLS", raising=False)
     monkeypatch.setenv("WORD_MCP_TOOL_MODE", "granular")
     names = await _tool_names(create_server())
-    assert len(names) == 40
+    assert len(names) == 43
 
     monkeypatch.setenv("WORD_MCP_TOOLS", "compound")
     names = await _tool_names(create_server())
