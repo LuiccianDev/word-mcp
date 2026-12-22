@@ -141,13 +141,17 @@ class ExceptionTool:
                 return {
                     "error_type": info["error_type"],
                     "recoverable": info["recoverable"],
-                    "message": sanitized_message if sanitized_message.strip() else fallback,
+                    "message": sanitized_message
+                    if sanitized_message.strip()
+                    else fallback,
                 }
 
         return {
             "error_type": "unknown",
             "recoverable": False,
-            "message": sanitized_message if sanitized_message.strip() else exc_type.__name__,
+            "message": sanitized_message
+            if sanitized_message.strip()
+            else exc_type.__name__,
         }
 
     @staticmethod

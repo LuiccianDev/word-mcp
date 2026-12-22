@@ -5,7 +5,6 @@ This module provides functionality for document lifecycle management,
 including creation, copying, merging, and conversion.
 """
 
-import contextlib
 import ntpath
 import os
 import platform
@@ -14,7 +13,6 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
-from pathlib import Path
 from re import Pattern
 from typing import Any
 
@@ -38,7 +36,6 @@ from word_mcp.core.tables import copy_table
 from word_mcp.exception import (
     ConfigurationError,
     DocumentProcessingError,
-    FileOperationError,
 )
 from word_mcp.utils.document_utils import (
     build_paragraph_style_map,

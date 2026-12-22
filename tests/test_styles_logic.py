@@ -161,6 +161,7 @@ def test_style_settings_parse_color_variants():
 
     # Invalid strings and unsupported types fail fast with ValidationError
     import pytest
+
     from word_mcp.exception import ValidationError
 
     for invalid_color in ("not-a-color", "#GGGGGG", "#12", 12345):
@@ -272,6 +273,7 @@ def test_create_style_idempotent_and_missing_base_style():
 
     # Non-existent base_style fails fast with ValidationError
     import pytest
+
     from word_mcp.exception import ValidationError
 
     with pytest.raises(ValidationError):
@@ -282,7 +284,6 @@ def test_create_style_idempotent_and_missing_base_style():
             base_style="DefinitelyMissingBaseStyle",
             font_props={"name": "Verdana", "size": 10},
         )
-
 
 
 if __name__ == "__main__":

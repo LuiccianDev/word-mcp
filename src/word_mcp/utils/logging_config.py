@@ -11,10 +11,10 @@ from word_mcp.config import (
     resolve_dev_mode,
     resolve_log_level_info,
 )
+from word_mcp.utils.path_redaction import PathRedactionFilter
+
 
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-
-from word_mcp.utils.path_redaction import PathRedactionFilter
 
 
 class _WordMcpStderrHandler(logging.StreamHandler[TextIO]):

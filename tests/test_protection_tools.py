@@ -1,18 +1,26 @@
 """Tests for document protection and PBKDF2 password hashing."""
 
 import hashlib
+import json
 import os
 import stat
+from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import msoffcrypto
 import pytest
 from docx import Document
 
+from word_mcp.core import protection as protection_module
 from word_mcp.core.document_context import atomic_write_target
 from word_mcp.core.protection import (
+    MAX_METADATA_BYTES,
     _compute_document_content_hash,
+    _encrypt_docx_file,
+    _read_protection_metadata,
     core_add_protection_info,
+    core_is_section_editable,
     core_protect_document,
     core_unprotect_document,
     core_verify_document_protection,
@@ -20,9 +28,20 @@ from word_mcp.core.protection import (
     hash_password,
     verify_password,
 )
-from word_mcp.exception import DocumentProcessingError, ValidationError
+from word_mcp.exception import (
+    DocumentProcessingError,
+    FileOperationError,
+    SecurityError,
+    ValidationError,
+)
 from word_mcp.exception.unprotect import remove_protection_info
-from word_mcp.tools.protection_tools import add_restricted_editing
+from word_mcp.tools.protection_tools import (
+    add_digital_signature,
+    add_restricted_editing,
+    protect_document,
+    unprotect_document,
+    verify_document,
+)
 
 
 class TestPasswordHashing:
@@ -178,8 +197,6 @@ class TestRestrictedEditingProtection:
 
         assert target_file.read_text(encoding="utf-8") == "updated"
         assert stat.S_IMODE(target_file.stat().st_mode) == 0o644
-
-
 
 
 class TestSidecarRollback:
@@ -558,26 +575,6 @@ class TestContentHashMergedCells:
         assert _compute_document_content_hash(doc) == expected_hash
 
 
-import json
-from pathlib import Path
-from typing import Any
-from word_mcp.core import protection as protection_module
-from word_mcp.core.protection import (
-    MAX_METADATA_BYTES,
-    _encrypt_docx_file,
-    _read_protection_metadata,
-    core_is_section_editable,
-)
-from word_mcp.exception import FileOperationError, SecurityError
-from word_mcp.tools.protection_tools import (
-    add_digital_signature,
-    add_restricted_editing,
-    protect_document,
-    unprotect_document,
-    verify_document,
-)
-
-
 def _create_sample_docx(path: Path, text: str = "Sample document content") -> Path:
     """Create a minimal valid .docx file at the given path."""
     doc = Document()
@@ -873,7 +870,9 @@ class TestMetadataHardeningAndSignatures:
 
         # Corrupt JSON
         sidecar.write_text("{not valid json", encoding="utf-8")
-        with pytest.raises(DocumentProcessingError, match="Corrupted protection metadata"):
+        with pytest.raises(
+            DocumentProcessingError, match="Corrupted protection metadata"
+        ):
             core_verify_document_protection(str(doc_file))
 
         # Non-object JSON
@@ -885,7 +884,9 @@ class TestMetadataHardeningAndSignatures:
         sidecar.write_text(
             '{"pad": "' + ("x" * (MAX_METADATA_BYTES + 16)) + '"}', encoding="utf-8"
         )
-        with pytest.raises(DocumentProcessingError, match="exceeds maximum allowed size"):
+        with pytest.raises(
+            DocumentProcessingError, match="exceeds maximum allowed size"
+        ):
             core_verify_document_protection(str(doc_file))
 
         # SecurityError raised inside _read_protection_metadata must propagate

@@ -5,8 +5,18 @@ from pathlib import Path
 
 import pytest
 from docx import Document
+from docx.shared import Pt
 
 # Assuming footnote_tools.py is in src/word_mcp/tools
+from word_mcp.core.footnotes import (
+    MAX_FOOTNOTE_START_NUMBER,
+    _fill_or_extend_format_symbols,
+    _resolve_footnote_symbol,
+    core_customize_footnote_formatting,
+    find_footnote_references,
+    get_format_symbols,
+    validate_start_number,
+)
 from word_mcp.tools import footnote_tools
 
 
@@ -113,18 +123,6 @@ def test_multiple_footnotes_endnotes_and_custom_formatting() -> None:
     assert len(endnote_headers) == 1
     assert doc.paragraphs[-2].text == "* First endnote"
     assert doc.paragraphs[-1].text == "* Second endnote"
-
-
-from docx.shared import Pt
-from word_mcp.core.footnotes import (
-    MAX_FOOTNOTE_START_NUMBER,
-    _fill_or_extend_format_symbols,
-    _resolve_footnote_symbol,
-    core_customize_footnote_formatting,
-    find_footnote_references,
-    get_format_symbols,
-    validate_start_number,
-)
 
 
 def test_find_footnote_references() -> None:

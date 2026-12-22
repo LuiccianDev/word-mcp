@@ -8,8 +8,12 @@ import pytest
 from docx import Document
 
 # Assuming document_tools.py is in src/word_mcp/tools
-from word_mcp.core.document import core_copy_document
+from word_mcp.core.document import core_copy_document, core_find_text
 from word_mcp.tools import document_tools
+from word_mcp.utils.document_utils import (
+    core_extract_document_text,
+    iter_unique_table_cells,
+)
 
 
 @pytest.fixture  # type: ignore[misc]
@@ -519,13 +523,6 @@ async def test_list_available_documents_lazy_resolution_on_500_files(
         "aaa_symlink.docx" not in p and "~$temp.docx" not in p
         for p in docx_resolve_calls
     )
-
-
-from word_mcp.core.document import core_find_text
-from word_mcp.utils.document_utils import (
-    core_extract_document_text,
-    iter_unique_table_cells,
-)
 
 
 def test_merged_cells_deduplicated_in_find_and_extract() -> None:

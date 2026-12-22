@@ -544,7 +544,6 @@ Texto después del salto de página.
         self.assertEqual(bad_items["error_type"], "validation")
         self.assertIn("items", bad_items["message"])
 
-
     async def test_build_document_overwrites_existing_document(self) -> None:
         """build_document must replace an existing .docx rather than appending to it."""
         existing = Document()
@@ -603,7 +602,6 @@ Texto después del salto de página.
         )
         leftovers = [p.name for p in Path(self.temp_dir.name).iterdir()]
         self.assertEqual(leftovers, ["test_doc.docx"])
-
 
     def test_core_batch_edit_combined_operations_index_consistency(self) -> None:
         """Test that core_batch_edit keeps live paragraph indices consistent across mixed ops."""

@@ -42,7 +42,9 @@ def _extract_ci_python_matrix(workflow_text: str) -> list[str]:
         flags=re.MULTILINE,
     )
     if include_matches:
-        return sorted(set(include_matches), key=lambda v: tuple(int(p) for p in v.split(".")))
+        return sorted(
+            set(include_matches), key=lambda v: tuple(int(p) for p in v.split("."))
+        )
 
     raise AssertionError("Could not locate matrix.python-version in CI workflow")
 

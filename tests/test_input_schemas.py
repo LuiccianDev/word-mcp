@@ -8,10 +8,6 @@ from unittest.mock import patch
 
 import pytest
 from docx import Document
-from fastmcp.exceptions import (
-    ToolError,
-    ValidationError as FastMCPValidationError,
-)
 
 from word_mcp.core import (
     batch as core_batch,

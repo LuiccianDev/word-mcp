@@ -45,9 +45,7 @@ def _require_non_empty_password(password: str) -> None:
 
 
 @validate_docx_write("filename", check_ooxml=True)
-def protect_document(
-    filename: FilenameArg, password: PasswordArg
-) -> dict[str, Any]:
+def protect_document(filename: FilenameArg, password: PasswordArg) -> dict[str, Any]:
     """Add password protection to a Word document."""
     _require_non_empty_password(password)
     result = core_protect_document(filename, password)
@@ -62,9 +60,7 @@ def protect_document(
 
 
 @validate_file_write("filename")
-def unprotect_document(
-    filename: FilenameArg, password: PasswordArg
-) -> dict[str, Any]:
+def unprotect_document(filename: FilenameArg, password: PasswordArg) -> dict[str, Any]:
     """Remove password protection from a Word document."""
     _require_non_empty_password(password)
     result = core_unprotect_document(filename, password)

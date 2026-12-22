@@ -8,7 +8,6 @@ from typing import Any
 from docx.document import Document
 from docx.shared import Pt
 
-from word_mcp.core.content import validate_paragraph_index
 from word_mcp.exception import ValidationError
 
 

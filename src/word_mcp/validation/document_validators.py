@@ -233,7 +233,10 @@ def _check_file_writeable(path_value: str | Path) -> tuple[bool, str]:
         ancestor = _find_nearest_existing_ancestor(path)
         path_label = redact_path(path)
         if ancestor is None:
-            return False, f"Parent directory '{redact_path(path.parent)}' does not exist."
+            return (
+                False,
+                f"Parent directory '{redact_path(path.parent)}' does not exist.",
+            )
         ancestor_label = redact_path(ancestor)
         if not ancestor.is_dir():
             return False, f"Parent path '{ancestor_label}' is not a directory."
@@ -425,9 +428,7 @@ def validate_path(
         return _validate_create_file(resolved, policy, param_name)
     if policy.kind == "read_dir":
         return _validate_read_dir(resolved)
-    return _validate_read_file(
-        resolved, policy, param_name, check_ooxml=check_ooxml
-    )
+    return _validate_read_file(resolved, policy, param_name, check_ooxml=check_ooxml)
 
 
 def _validate_docx_path(path_str: str) -> dict[str, Any] | None:

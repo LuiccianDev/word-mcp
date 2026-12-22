@@ -988,9 +988,7 @@ def render_element(
         core_add_table_of_contents(
             doc,
             title=str(elem.get("title", "Table of Contents")),
-            max_level=validate_heading_level(
-                max_level, param_name="max_level"
-            ),
+            max_level=validate_heading_level(max_level, param_name="max_level"),
             page_break=bool(elem.get("page_break", True)),
         )
         return "toc"

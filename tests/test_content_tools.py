@@ -6,9 +6,20 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from docx import Document
+from docx.shared import Inches, Pt
 from PIL import Image
 
 # Assuming content_tools.py is in src/word_mcp/tools
+from word_mcp.core.content import (
+    core_add_heading,
+    core_add_paragraph,
+    core_add_picture,
+    core_add_table_of_contents,
+    core_batch_edit,
+    core_delete_paragraph,
+    core_find_and_replace_text,
+)
+from word_mcp.exception import ValidationError
 from word_mcp.tools import content_tools
 
 
@@ -290,9 +301,6 @@ async def test_add_picture_unrecognized_image_returns_structured_error(
     assert isinstance(result["suggestion"], str) and result["suggestion"].strip() != ""
 
 
-from word_mcp.core.content import core_find_and_replace_text
-
-
 def test_find_and_replace_deduplicates_merged_and_nested_cells() -> None:
     """Replacing text where new_text contains old_text runs once per merged cell."""
     doc = Document()
@@ -328,21 +336,6 @@ def test_find_and_replace_deduplicates_merged_and_nested_cells() -> None:
     assert outer_cell.paragraphs[0].text == "OUTER_SPAN_HEADER_V2"
     assert t_inner.cell(0, 0).text == "INNER_SPAN_HEADER_V2"
     assert t_inner.cell(1, 0).text == "KEEP"
-
-
-import base64
-from pathlib import Path
-from docx.shared import Inches, Pt
-from word_mcp.exception import ValidationError
-from word_mcp.core.content import (
-    core_add_heading,
-    core_add_paragraph,
-    core_add_picture,
-    core_add_table_of_contents,
-    core_batch_edit,
-    core_delete_paragraph,
-    core_find_and_replace_text,
-)
 
 
 def test_core_batch_edit_validation_edge_cases() -> None:
@@ -460,9 +453,7 @@ def test_core_add_heading_and_paragraph_style_fallbacks() -> None:
     assert doc_para.paragraphs[-1].style.name == "List Bullet"
 
     with pytest.raises(ValidationError, match="NonExistentStyleXYZ"):
-        core_add_paragraph(
-            doc_para, "Missing style text", style="NonExistentStyleXYZ"
-        )
+        core_add_paragraph(doc_para, "Missing style text", style="NonExistentStyleXYZ")
 
 
 def test_core_find_and_replace_text_in_tables_and_empty_search() -> None:

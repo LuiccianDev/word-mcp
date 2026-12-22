@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
@@ -105,7 +106,13 @@ def _run_timed(name: str, fn: Callable[[], Any], iterations: int) -> PerfMetric:
 def _build_large_elements() -> list[dict[str, Any]]:
     elements: list[dict[str, Any]] = []
     for sec in range(1, 21):
-        elements.append({"type": "heading", "text": f"Section {sec}: Engineering Analysis", "level": 1})
+        elements.append(
+            {
+                "type": "heading",
+                "text": f"Section {sec}: Engineering Analysis",
+                "level": 1,
+            }
+        )
         for p in range(3):
             elements.append(
                 {
@@ -128,11 +135,11 @@ def _build_large_elements() -> list[dict[str, Any]]:
 
 def _run_perf_suite(sandbox: Path, iterations: int) -> list[PerfMetric]:
     from docx import Document
+
     from word_mcp.core import (
         apply_table_style,
         core_add_table,
         core_build_document,
-        core_create_document,
         core_find_text,
         core_protect_document,
         core_unprotect_document,
@@ -197,7 +204,9 @@ def _run_perf_suite(sandbox: Path, iterations: int) -> list[PerfMetric]:
         (list_dir / f"doc_{i:03d}.docx").write_bytes(base_bytes)
 
     def bench_list() -> None:
-        asyncio.run(list_available_documents(directory=str(list_dir), page=1, page_size=20))
+        asyncio.run(
+            list_available_documents(directory=str(list_dir), page=1, page_size=20)
+        )
 
     metrics.append(_run_timed("list_documents_100_files", bench_list, iterations))
 
@@ -213,7 +222,13 @@ def _run_perf_suite(sandbox: Path, iterations: int) -> list[PerfMetric]:
         core_verify_document_protection(str(prot_doc), password="BenchPassword!2026")
         core_unprotect_document(str(prot_doc), password="BenchPassword!2026")
 
-    metrics.append(_run_timed("protection_encrypt_verify_decrypt", bench_protection, max(2, iterations // 2)))
+    metrics.append(
+        _run_timed(
+            "protection_encrypt_verify_decrypt",
+            bench_protection,
+            max(2, iterations // 2),
+        )
+    )
 
     # 6. Event-loop max stall while executing async tool boundary
     async def _measure_loop_stall() -> float:
@@ -239,7 +254,9 @@ def _run_perf_suite(sandbox: Path, iterations: int) -> list[PerfMetric]:
             await hb_task
         return max_stall
 
-    stalls = [asyncio.run(_measure_loop_stall()) for _ in range(max(2, iterations // 2))]
+    stalls = [
+        asyncio.run(_measure_loop_stall()) for _ in range(max(2, iterations // 2))
+    ]
     metrics.append(
         PerfMetric(
             name="event_loop_max_stall",
@@ -274,7 +291,11 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
             )
         )
     except Exception as exc:
-        checks.append(SecurityCheck("S1_RELATIVE_PATH_ANCHOR", False, f"Raised {type(exc).__name__}"))
+        checks.append(
+            SecurityCheck(
+                "S1_RELATIVE_PATH_ANCHOR", False, f"Raised {type(exc).__name__}"
+            )
+        )
 
     # S2: Deferred directory creation (validate_path should not mkdir)
     nested_dir = sandbox / "uncreated_nested_dir"
@@ -286,11 +307,17 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
             SecurityCheck(
                 "S2_DEFER_DIR_CREATION",
                 not created_early,
-                "Read-only validation (no early mkdir)" if not created_early else "Created directory eagerly during validation",
+                "Read-only validation (no early mkdir)"
+                if not created_early
+                else "Created directory eagerly during validation",
             )
         )
     except Exception as exc:
-        checks.append(SecurityCheck("S2_DEFER_DIR_CREATION", False, f"Raised {type(exc).__name__}"))
+        checks.append(
+            SecurityCheck(
+                "S2_DEFER_DIR_CREATION", False, f"Raised {type(exc).__name__}"
+            )
+        )
 
     # S3: OOXML ZIP preflight inside document_context
     corrupt_file = sandbox / "corrupt.docx"
@@ -298,7 +325,11 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
     try:
         with document_context(str(corrupt_file), mode="read"):
             pass
-        checks.append(SecurityCheck("S3_ZIP_PREFLIGHT_CONTEXT", False, "Opened corrupt file without error"))
+        checks.append(
+            SecurityCheck(
+                "S3_ZIP_PREFLIGHT_CONTEXT", False, "Opened corrupt file without error"
+            )
+        )
     except Exception as exc:
         exc_name = type(exc).__name__
         is_domain_err = exc_name in {
@@ -310,7 +341,9 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
             SecurityCheck(
                 "S3_ZIP_PREFLIGHT_CONTEXT",
                 is_domain_err,
-                f"Rejected with {exc_name}" if is_domain_err else f"Leaked raw {exc_name} instead of domain error",
+                f"Rejected with {exc_name}"
+                if is_domain_err
+                else f"Leaked raw {exc_name} instead of domain error",
             )
         )
 
@@ -318,18 +351,29 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
     outside_target = str(sandbox.parent / "forbidden_secret_dir" / "leak_probe.docx")
     res = asyncio.run(get_document_text(outside_target))
     payload_str = json.dumps(res, default=str) if isinstance(res, dict) else str(res)
-    leaked_host = str(sandbox.parent) in payload_str or "forbidden_secret_dir" in payload_str
+    leaked_host = (
+        str(sandbox.parent) in payload_str or "forbidden_secret_dir" in payload_str
+    )
     checks.append(
         SecurityCheck(
             "S4_PATH_REDACTION_IN_ERRORS",
             not leaked_host,
-            "Host path redacted from error payload" if not leaked_host else "Raw host path exposed in error payload",
+            "Host path redacted from error payload"
+            if not leaked_host
+            else "Raw host path exposed in error payload",
         )
     )
 
     # S5: PBKDF2 >= 600k iterations and .gitignore excludes *.protection
-    prot_src = (SRC_DIR / "word_mcp" / "core" / "protection.py").read_text(encoding="utf-8")
-    iter_matches = [int(m.replace("_", "")) for m in re.findall(r"(?:PBKDF2_ITERATIONS|iterations)\s*=\s*([0-9_]+)", prot_src)]
+    prot_src = (SRC_DIR / "word_mcp" / "core" / "protection.py").read_text(
+        encoding="utf-8"
+    )
+    iter_matches = [
+        int(m.replace("_", ""))
+        for m in re.findall(
+            r"(?:PBKDF2_ITERATIONS|iterations)\s*=\s*([0-9_]+)", prot_src
+        )
+    ]
     max_iters = max(iter_matches) if iter_matches else 0
     gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
     has_gitignore = ".protection" in gitignore
@@ -343,7 +387,9 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
     )
 
     # S6: manifest.json aligned with default compound mode (9 tools)
-    manifest_data = json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
+    manifest_data = json.loads(
+        (REPO_ROOT / "manifest.json").read_text(encoding="utf-8")
+    )
     manifest_tools = manifest_data.get("tools", [])
     s6_ok = len(manifest_tools) == 9
     checks.append(
@@ -356,36 +402,54 @@ def _run_security_audit(sandbox: Path) -> list[SecurityCheck]:
 
     # S7: Canonical OperationError envelope
     required_keys = {"status", "error_type", "message", "suggestion", "recoverable"}
-    res_dict = res.model_dump() if hasattr(res, "model_dump") else (res if isinstance(res, dict) else {})
-    s7_ok = required_keys.issubset(res_dict.keys()) and res_dict.get("status") == "error"
+    res_dict = (
+        res.model_dump()
+        if hasattr(res, "model_dump")
+        else (res if isinstance(res, dict) else {})
+    )
+    s7_ok = (
+        required_keys.issubset(res_dict.keys()) and res_dict.get("status") == "error"
+    )
     checks.append(
         SecurityCheck(
             "S7_CANONICAL_ERROR_ENVELOPE",
             s7_ok,
-            "Canonical OperationError keys present" if s7_ok else f"Missing keys: {sorted(required_keys - set(res_dict.keys()))}",
+            "Canonical OperationError keys present"
+            if s7_ok
+            else f"Missing keys: {sorted(required_keys - set(res_dict.keys()))}",
         )
     )
 
     # S8: copy_document rejects out-of-sandbox destination
     valid_src = sandbox / "bench_large.docx"
-    copy_res = asyncio.run(copy_document(str(valid_src), destination_filename=outside_target))
-    copy_dict = copy_res.model_dump() if hasattr(copy_res, "model_dump") else (copy_res if isinstance(copy_res, dict) else {})
+    copy_res = asyncio.run(
+        copy_document(str(valid_src), destination_filename=outside_target)
+    )
+    copy_dict = (
+        copy_res.model_dump()
+        if hasattr(copy_res, "model_dump")
+        else (copy_res if isinstance(copy_res, dict) else {})
+    )
     s8_ok = copy_dict.get("status") == "error"
     checks.append(
         SecurityCheck(
             "S8_COPY_DEST_SANDBOX",
             s8_ok,
-            "Blocked out-of-sandbox copy destination" if s8_ok else "Unexpectedly allowed copy outside sandbox",
+            "Blocked out-of-sandbox copy destination"
+            if s8_ok
+            else "Unexpectedly allowed copy outside sandbox",
         )
     )
 
     return checks
 
 
-def _render_report(report: dict[str, Any], baseline: dict[str, Any] | None = None) -> str:
+def _render_report(
+    report: dict[str, Any], baseline: dict[str, Any] | None = None
+) -> str:
     lines: list[str] = []
     meta = report["metadata"]
-    lines.append(f"# word-mcp Benchmark & Hardening Report")
+    lines.append("# word-mcp Benchmark & Hardening Report")
     lines.append("")
     lines.append(
         f"- **Commit:** `{meta['commit']}` (branch `{meta['branch']}`)"
@@ -397,7 +461,9 @@ def _render_report(report: dict[str, Any], baseline: dict[str, Any] | None = Non
 
     base_perf = {m["name"]: m for m in baseline["performance"]} if baseline else {}
     if baseline:
-        lines.append("| Benchmark | Baseline (ms) | Current (ms) | Delta | Peak Mem (KB) |")
+        lines.append(
+            "| Benchmark | Baseline (ms) | Current (ms) | Delta | Peak Mem (KB) |"
+        )
         lines.append("| :--- | ---: | ---: | ---: | ---: |")
         for m in report["performance"]:
             b = base_perf.get(m["name"])
@@ -412,7 +478,9 @@ def _render_report(report: dict[str, Any], baseline: dict[str, Any] | None = Non
                 f"| `{m['name']}` | {base_str} | {m['median_ms']:.2f} | {delta_str} | {m['peak_kb']:.1f} |"
             )
     else:
-        lines.append("| Benchmark | Median (ms) | P95 (ms) | Min (ms) | Peak Mem (KB) |")
+        lines.append(
+            "| Benchmark | Median (ms) | P95 (ms) | Min (ms) | Peak Mem (KB) |"
+        )
         lines.append("| :--- | ---: | ---: | ---: | ---: |")
         for m in report["performance"]:
             lines.append(
@@ -424,7 +492,9 @@ def _render_report(report: dict[str, Any], baseline: dict[str, Any] | None = Non
     total = len(report["security"])
     if baseline:
         base_passed = sum(1 for c in baseline["security"] if c["passed"])
-        lines.append(f"## 2. Security & Contract Hardening ({passed}/{total} vs Baseline {base_passed}/{total})")
+        lines.append(
+            f"## 2. Security & Contract Hardening ({passed}/{total} vs Baseline {base_passed}/{total})"
+        )
     else:
         lines.append(f"## 2. Security & Contract Hardening ({passed}/{total})")
     lines.append("")
@@ -449,11 +519,24 @@ def _render_report(report: dict[str, Any], baseline: dict[str, Any] | None = Non
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Benchmark performance and security hardening for word-mcp.")
-    parser.add_argument("--iterations", type=int, default=5, help="Timed iterations per benchmark (default: 5)")
-    parser.add_argument("--save-baseline", type=Path, help="Save JSON report as baseline file")
-    parser.add_argument("--compare", type=Path, help="Compare current run against a saved baseline JSON")
-    parser.add_argument("--markdown-out", type=Path, help="Optional path to write Markdown report")
+    parser = argparse.ArgumentParser(
+        description="Benchmark performance and security hardening for word-mcp."
+    )
+    parser.add_argument(
+        "--iterations",
+        type=int,
+        default=5,
+        help="Timed iterations per benchmark (default: 5)",
+    )
+    parser.add_argument(
+        "--save-baseline", type=Path, help="Save JSON report as baseline file"
+    )
+    parser.add_argument(
+        "--compare", type=Path, help="Compare current run against a saved baseline JSON"
+    )
+    parser.add_argument(
+        "--markdown-out", type=Path, help="Optional path to write Markdown report"
+    )
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="word_mcp_bench_") as tmp:

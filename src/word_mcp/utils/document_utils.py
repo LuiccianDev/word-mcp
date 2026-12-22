@@ -16,6 +16,8 @@ from docx.document import Document as DocumentType
 from docx.enum.style import WD_STYLE_TYPE
 from docx.text.paragraph import Paragraph
 
+from word_mcp.exception import FileOperationError
+
 
 def build_paragraph_style_map(doc: DocumentType) -> tuple[dict[str, str], str]:
     """Build a styleId-to-name map and default paragraph style name for a document."""
@@ -46,8 +48,6 @@ def resolve_paragraph_style_name(
     if style_id is None:
         return default_style_name
     return style_map.get(style_id, default_style_name)
-
-from word_mcp.exception import FileOperationError
 
 
 DEFAULT_DOCUMENT_TEXT_MAX_CHARS = 20_000
@@ -262,7 +262,13 @@ def create_document_copy(
             shutil.copy2(str(resolved_source), str(tmp_path))
         dest_str = str(resolved_dest)
         return True, f"Document successfully copied to '{dest_str}'.", dest_str
-    except (ValidationError, SecurityError, FileOperationError, OSError, shutil.Error) as exc:
+    except (
+        ValidationError,
+        SecurityError,
+        FileOperationError,
+        OSError,
+        shutil.Error,
+    ) as exc:
         return False, str(exc), None
 
 

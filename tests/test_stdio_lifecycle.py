@@ -239,7 +239,9 @@ def test_core_convert_to_pdf_redirects_docx2pdf_stdout_unix_fallback(
     doc.add_paragraph("Hello Unix PDF")
     doc.save(docx_path)
 
-    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def _fake_run(
+        cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         outdir_idx = cmd.index("--outdir") + 1
         staged_pdf = Path(cmd[outdir_idx]) / f"{docx_path.stem}.pdf"
         staged_pdf.write_bytes(b"%PDF-1.4\n")

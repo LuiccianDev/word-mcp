@@ -1068,8 +1068,6 @@ async def test_tools_and_list_available_documents_support_relative_and_tilde_pat
     assert "`~`" in instructions
 
 
-
-
 @pytest.mark.asyncio
 async def test_rejected_create_tools_leave_no_orphan_directories(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1146,9 +1144,7 @@ async def test_rejected_create_tools_leave_no_orphan_directories(
         pdf_win_res = await document_tools.convert_to_pdf(
             str(inside_doc), str(pdf_nested_win)
         )
-    _assert_canonical_error(
-        pdf_win_res, error_type="configuration", recoverable=False
-    )
+    _assert_canonical_error(pdf_win_res, error_type="configuration", recoverable=False)
     assert not (allowed_dir / "pdf_fail_win").exists()
 
 
@@ -1261,8 +1257,6 @@ async def test_create_tools_reject_file_ancestor_and_readonly_ancestor(
             assert not (readonly_dir / "nested").exists()
         finally:
             readonly_dir.chmod(0o755)
-
-
 
 
 @pytest.mark.asyncio
@@ -1412,8 +1406,6 @@ def test_create_document_copy_enforces_sandbox_and_supports_non_docx(
     assert sorted(p.name for p in allowed_dir.iterdir()) == before_link_entries
 
 
-
-
 def _write_high_ratio_ooxml_bomb(path: Path) -> None:
     """Create a structurally valid .docx containing a >100x compression ratio entry."""
     import zipfile
@@ -1561,8 +1553,6 @@ async def test_overwrite_tools_replace_corrupt_targets_without_ooxml_error(
     assert "Valid source content" in [
         p.text for p in Document(corrupt_merge).paragraphs
     ]
-
-
 
 
 @pytest.mark.asyncio
@@ -1799,8 +1789,6 @@ async def test_streamed_crypto_bounded_writer_and_verify_without_decrypt(
         assert isinstance(decrypt_outfiles[0], _BoundedBinaryWriter)
 
     assert Document(doc_path).paragraphs[0].text == "Streamed secret payload"
-
-
 
 
 def test_atomic_write_target_cleans_up_on_base_exception_and_readonly_replace_failure(

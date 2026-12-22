@@ -387,4 +387,3 @@ async def test_format_text_invalid_positions(
     assert result["status"] == "error"
     assert result["error_type"] == "validation"
     assert "Invalid text positions" in result["message"]
-
