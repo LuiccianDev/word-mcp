@@ -197,7 +197,7 @@ def resolve_allowed_directories(
 
     for entry in raw_entries:
         try:
-            resolved_path = Path(entry).resolve()
+            resolved_path = Path(entry).expanduser().resolve()
         except (OSError, ValueError) as exc:
             raise ConfigurationError(
                 f"Invalid directory path {entry!r} in {effective_var}: {exc}",
