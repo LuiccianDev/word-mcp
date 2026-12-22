@@ -247,7 +247,11 @@ def core_convert_to_pdf(filename: str, output_filename: str | None = None) -> st
                     f"LibreOffice executable '{cmd_name}' was not found."
                 )
                 continue
-            executable = os.path.abspath(resolved_cmd)
+            executable = (
+                resolved_cmd
+                if resolved_cmd.startswith("/")
+                else os.path.abspath(resolved_cmd)
+            )
             try:
                 with tempfile.TemporaryDirectory(
                     prefix=".word_mcp_pdf_"

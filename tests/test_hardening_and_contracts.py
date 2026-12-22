@@ -1097,6 +1097,10 @@ async def test_valid_create_tools_create_nested_directories_at_commit(
 
     with (
         patch("platform.system", return_value="Linux"),
+        patch(
+            "word_mcp.core.document.shutil.which",
+            return_value="/usr/bin/libreoffice",
+        ),
         patch("word_mcp.core.document.subprocess.run", side_effect=fake_lo_run),
     ):
         pdf_res = await document_tools.convert_to_pdf(
