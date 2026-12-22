@@ -12,6 +12,9 @@ from typing import Any
 from docx import Document
 from docx.document import Document as DocumentType
 
+from word_mcp.core.document_context import atomic_write_target
+from word_mcp.exception import FileOperationError
+
 
 def core_extract_document_text(doc: DocumentType) -> dict[str, Any]:
     """Extract all non-empty paragraph and table text from an open Document."""
@@ -124,7 +127,7 @@ def create_document_copy(
             shutil.copy2(str(resolved_source), str(tmp_path))
         dest_str = str(resolved_dest)
         return True, f"Document successfully copied to '{dest_str}'.", dest_str
-    except (ValidationError, SecurityError, OSError, shutil.Error) as exc:
+    except (ValidationError, SecurityError, FileOperationError, OSError, shutil.Error) as exc:
         return False, str(exc), None
 
 

@@ -177,6 +177,19 @@ class _BoundedBinaryWriter:
         self._stream.flush()
 
 
+def _restore_docx_bytes(doc_path: str | Path, original_bytes: bytes) -> None:
+    """Restore original .docx bytes atomically after a failed paired sidecar mutation."""
+    try:
+        with atomic_write_target(doc_path) as tmp_path:
+            tmp_path.write_bytes(original_bytes)
+    except (OSError, FileOperationError) as rollback_exc:
+        logger.error(
+            "Failed to roll back document '%s' after protection sidecar error: %s",
+            doc_path,
+            rollback_exc,
+        )
+
+
 def _encrypt_docx_file(
     doc_path: str, password: str, *, reject_if_encrypted: bool = False
 ) -> None:
@@ -244,14 +257,24 @@ def core_add_protection_info(
     if signature_info:
         protection_data["signature"] = signature_info
 
+    original_bytes: bytes | None = None
     # Encrypt before writing metadata so .protection is persisted in a single atomic pass.
     if protection_type == "password" and raw_password:
+        try:
+            original_bytes = Path(doc_path).read_bytes()
+        except OSError as exc:
+            raise FileOperationError(f"Failed to encrypt document: {exc}") from exc
         _encrypt_docx_file(doc_path, raw_password)
         protection_data["true_encryption"] = True
 
-    with atomic_write_target(metadata_path, mode=0o600) as meta_tmp:
-        with open(meta_tmp, "w", encoding="utf-8") as f:
-            json.dump(protection_data, f, indent=2)
+    try:
+        with atomic_write_target(metadata_path, mode=0o600) as meta_tmp:
+            with open(meta_tmp, "w", encoding="utf-8") as f:
+                json.dump(protection_data, f, indent=2)
+    except BaseException:
+        if original_bytes is not None:
+            _restore_docx_bytes(doc_path, original_bytes)
+        raise
 
     return True
 
@@ -259,15 +282,24 @@ def core_add_protection_info(
 def core_protect_document(filename: str, password: str) -> dict[str, Any]:
     """Add password protection to a Word document using msoffcrypto."""
     metadata_path = _resolve_metadata_path(filename)
+    try:
+        original_bytes = Path(filename).read_bytes()
+    except OSError as exc:
+        raise FileOperationError(f"Failed to encrypt document: {exc}") from exc
+
     _encrypt_docx_file(filename, password, reject_if_encrypted=True)
 
     try:
         if metadata_path.exists() or metadata_path.is_symlink():
             os.remove(metadata_path)
     except OSError as e:
+        _restore_docx_bytes(filename, original_bytes)
         raise FileOperationError(
             f"Failed to remove stale protection metadata: {e}"
         ) from e
+    except BaseException:
+        _restore_docx_bytes(filename, original_bytes)
+        raise
 
     return {"status": "success", "message": "Document encrypted successfully."}
 
@@ -516,19 +548,27 @@ def remove_protection_info(
             ):
                 return False, "Incorrect password"
 
+        original_bytes: bytes | None = None
         if protection_data.get("true_encryption"):
             if not password:
                 return False, "Incorrect password"
             try:
+                original_bytes = Path(filename).read_bytes()
                 core_unprotect_document(filename, password)
             except (
+                OSError,
                 ValidationError,
                 DocumentProcessingError,
                 FileOperationError,
             ) as exc:
                 return False, f"Failed to decrypt document: {exc}"
 
-        os.remove(metadata_path)
+        try:
+            os.remove(metadata_path)
+        except BaseException:
+            if original_bytes is not None:
+                _restore_docx_bytes(filename, original_bytes)
+            raise
         return True, "Protection removed successfully"
     except Exception as exc:
         return False, f"Error removing protection: {exc}"

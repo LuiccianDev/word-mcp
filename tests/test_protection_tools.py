@@ -171,3 +171,193 @@ class TestRestrictedEditingProtection:
 
         assert target_file.read_text(encoding="utf-8") == "updated"
         assert stat.S_IMODE(target_file.stat().st_mode) == 0o644
+
+
+
+
+class TestSidecarRollback:
+    """Test .docx rollback when paired .protection sidecar mutations fail."""
+
+    def test_core_add_protection_info_rolls_back_docx_on_sidecar_write_failure(
+        self, tmp_path, monkeypatch
+    ):
+        from contextlib import contextmanager
+        from pathlib import Path
+
+        from word_mcp.core import protection as prot_mod
+        from word_mcp.core.document_context import (
+            atomic_write_target as real_atomic_write_target,
+        )
+
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+        doc_file = tmp_path / "enc_rollback.docx"
+        doc = Document()
+        doc.add_paragraph("Plaintext body")
+        doc.save(str(doc_file))
+        original_bytes = doc_file.read_bytes()
+        metadata_file = tmp_path / "enc_rollback.protection"
+
+        @contextmanager
+        def fail_on_sidecar(target):
+            if Path(target) == metadata_file:
+                raise OSError("disk full writing sidecar")
+            with real_atomic_write_target(target) as tmp_target:
+                yield tmp_target
+
+        monkeypatch.setattr(prot_mod, "atomic_write_target", fail_on_sidecar)
+
+        with pytest.raises(OSError, match="disk full writing sidecar"):
+            core_add_protection_info(
+                str(doc_file),
+                protection_type="password",
+                password_hash=hash_password("Secret1!"),
+                raw_password="Secret1!",
+            )
+
+        assert doc_file.read_bytes() == original_bytes
+        assert not metadata_file.exists()
+        is_protected, msg = core_verify_document_protection(str(doc_file))
+        assert is_protected is False
+        assert msg == "Document is not protected"
+
+    def test_core_protect_document_rolls_back_docx_on_stale_sidecar_remove_failure(
+        self, tmp_path, monkeypatch
+    ):
+        from word_mcp.core import protection as prot_mod
+        from word_mcp.core.protection import core_protect_document
+        from word_mcp.exception import FileOperationError
+
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+        doc_file = tmp_path / "protect_rollback.docx"
+        doc = Document()
+        doc.add_paragraph("Plaintext body")
+        doc.save(str(doc_file))
+        original_bytes = doc_file.read_bytes()
+
+        metadata_file = tmp_path / "protect_rollback.protection"
+        metadata_file.write_text('{"type": "restricted"}', encoding="utf-8")
+
+        def fail_remove(path):
+            raise PermissionError("sidecar locked")
+
+        monkeypatch.setattr(prot_mod.os, "remove", fail_remove)
+
+        with pytest.raises(
+            FileOperationError, match="Failed to remove stale protection metadata"
+        ):
+            core_protect_document(str(doc_file), "Secret1!")
+
+        assert doc_file.read_bytes() == original_bytes
+        assert metadata_file.exists()
+
+    def test_remove_protection_info_rolls_back_docx_on_sidecar_unlink_failure(
+        self, tmp_path, monkeypatch
+    ):
+        from word_mcp.core import protection as prot_mod
+
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+        doc_file = tmp_path / "unprotect_rollback.docx"
+        doc = Document()
+        doc.add_paragraph("Encrypted body")
+        doc.save(str(doc_file))
+
+        pwd = "SecretPassword1!"
+        core_add_protection_info(
+            str(doc_file),
+            protection_type="password",
+            password_hash=hash_password(pwd),
+            raw_password=pwd,
+        )
+        encrypted_bytes = doc_file.read_bytes()
+        metadata_file = tmp_path / "unprotect_rollback.protection"
+        assert metadata_file.exists()
+
+        def fail_remove(path):
+            raise PermissionError("cannot unlink sidecar")
+
+        monkeypatch.setattr(prot_mod.os, "remove", fail_remove)
+
+        ok, msg = remove_protection_info(str(doc_file), password=pwd)
+        assert ok is False
+        assert "Error removing protection:" in msg
+        assert doc_file.read_bytes() == encrypted_bytes
+        assert metadata_file.exists()
+
+        is_verified, _ = core_verify_document_protection(str(doc_file), password=pwd)
+        assert is_verified is True
+
+    @pytest.mark.asyncio
+    async def test_add_digital_signature_rolls_back_docx_on_sidecar_write_failure(
+        self, tmp_path, monkeypatch
+    ):
+        from word_mcp.exception import FileOperationError
+        from word_mcp.tools import protection_tools
+
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+        doc_file = tmp_path / "sig_rollback.docx"
+        doc = Document()
+        doc.add_paragraph("Contract clause 1")
+        doc.save(str(doc_file))
+        original_bytes = doc_file.read_bytes()
+
+        def fail_sidecar(*args, **kwargs):
+            raise FileOperationError("sidecar write denied")
+
+        monkeypatch.setattr(protection_tools, "core_add_protection_info", fail_sidecar)
+
+        res = await protection_tools.add_digital_signature(
+            str(doc_file), "Alice", reason="Approval"
+        )
+        assert res["status"] == "error"
+        assert res["error_type"] == "file_operation"
+        assert doc_file.read_bytes() == original_bytes
+        assert [p.text for p in Document(str(doc_file)).paragraphs] == [
+            "Contract clause 1"
+        ]
+        assert not (tmp_path / "sig_rollback.protection").exists()
+
+    def test_rollback_secondary_oserror_is_logged_and_preserves_primary_exception(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        import logging
+        from contextlib import contextmanager
+
+        from word_mcp.core import protection as prot_mod
+        from word_mcp.core.document_context import (
+            atomic_write_target as real_atomic_write_target,
+        )
+        from word_mcp.core.protection import core_protect_document
+        from word_mcp.exception import FileOperationError
+
+        monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+        doc_file = tmp_path / "double_fail.docx"
+        Document().save(str(doc_file))
+        metadata_file = tmp_path / "double_fail.protection"
+        metadata_file.write_text('{"type": "restricted"}', encoding="utf-8")
+
+        write_calls = 0
+
+        @contextmanager
+        def fail_on_rollback(target):
+            nonlocal write_calls
+            write_calls += 1
+            if write_calls == 2:
+                raise OSError("rollback disk full")
+            with real_atomic_write_target(target) as tmp_target:
+                yield tmp_target
+
+        def fail_remove(path):
+            raise PermissionError("primary unlink failure")
+
+        monkeypatch.setattr(prot_mod, "atomic_write_target", fail_on_rollback)
+        monkeypatch.setattr(prot_mod.os, "remove", fail_remove)
+
+        with caplog.at_level(logging.ERROR, logger="word_mcp.core.protection"):
+            with pytest.raises(FileOperationError, match="primary unlink failure"):
+                core_protect_document(str(doc_file), "Secret1!")
+
+        assert any(
+            "Failed to roll back document" in record.message
+            and "rollback disk full" in record.message
+            for record in caplog.records
+        )
