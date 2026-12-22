@@ -366,3 +366,79 @@ async def test_list_available_documents_lazy_resolution_on_500_files(
     assert all(
         "aaa_symlink.docx" not in p and "~$temp.docx" not in p for p in resolve_calls
     )
+
+
+from word_mcp.core.document import core_find_text
+from word_mcp.utils.document_utils import (
+    core_extract_document_text,
+    iter_unique_table_cells,
+)
+
+
+def test_merged_cells_deduplicated_in_find_and_extract() -> None:
+    """Horizontal (1x5), vertical (3x1), and rectangular (2x2) merges are processed once."""
+    doc = Document()
+
+    # Horizontal 1x5 merged header
+    t_horiz = doc.add_table(rows=1, cols=5)
+    merged_h = t_horiz.cell(0, 0).merge(t_horiz.cell(0, 4))
+    merged_h.text = "SPAN_HEADER"
+
+    find_h = core_find_text(doc, "SPAN_HEADER")
+    assert find_h["total_count"] == 1
+    assert len(find_h["occurrences"]) == 1
+    assert find_h["occurrences"][0]["location"] == "Table 0, Row 0, Cell 0"
+
+    extracted_h = core_extract_document_text(doc)
+    assert extracted_h["status"] == "success"
+    assert extracted_h["text"].splitlines() == ["SPAN_HEADER"]
+
+    # Vertical 3x1 + rectangular 2x2 + unmerged cells
+    t_mixed = doc.add_table(rows=3, cols=3)
+    t_mixed.cell(0, 0).merge(t_mixed.cell(2, 0)).text = "VERT_SPAN"
+    t_mixed.cell(0, 1).merge(t_mixed.cell(1, 2)).text = "RECT_SPAN"
+    t_mixed.cell(2, 1).text = "CELL_2_1"
+    t_mixed.cell(2, 2).text = "CELL_2_2"
+
+    find_v = core_find_text(doc, "VERT_SPAN")
+    assert find_v["total_count"] == 1
+    assert find_v["occurrences"][0]["location"] == "Table 1, Row 0, Cell 0"
+
+    find_r = core_find_text(doc, "RECT_SPAN")
+    assert find_r["total_count"] == 1
+    assert find_r["occurrences"][0]["location"] == "Table 1, Row 0, Cell 1"
+
+    extracted_all = core_extract_document_text(doc)
+    assert extracted_all["text"].splitlines() == [
+        "SPAN_HEADER",
+        "VERT_SPAN",
+        "RECT_SPAN",
+        "CELL_2_1",
+        "CELL_2_2",
+    ]
+
+
+def test_iter_unique_table_cells_nested_table_in_merged_cell() -> None:
+    """Nested tables inside merged cells use independent seen sets."""
+    doc = Document()
+    outer = doc.add_table(rows=1, cols=3)
+    outer_cell = outer.cell(0, 0).merge(outer.cell(0, 2))
+    outer_cell.text = "OUTER_MERGED"
+
+    inner = outer_cell.add_table(rows=2, cols=2)
+    inner.cell(0, 0).merge(inner.cell(0, 1)).text = "INNER_MERGED"
+    inner.cell(1, 0).text = "INNER_A"
+    inner.cell(1, 1).text = "INNER_B"
+
+    outer_coords = [(r, c) for r, c, _ in iter_unique_table_cells(outer)]
+    assert outer_coords == [(0, 0)]
+
+    inner_items = [(r, c, cell.text) for r, c, cell in iter_unique_table_cells(inner)]
+    assert inner_items == [
+        (0, 0, "INNER_MERGED"),
+        (1, 0, "INNER_A"),
+        (1, 1, "INNER_B"),
+    ]
+
+    assert core_find_text(doc, "OUTER_MERGED")["total_count"] == 1
+    assert core_extract_document_text(doc)["text"].splitlines() == ["OUTER_MERGED"]

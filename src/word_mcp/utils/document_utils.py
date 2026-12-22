@@ -7,7 +7,8 @@ generating atomic document copies, and normalizing .docx extensions.
 from __future__ import annotations
 
 import shutil
-from typing import Any
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
 
 from docx import Document
 from docx.document import Document as DocumentType
@@ -22,6 +23,22 @@ DEFAULT_OUTLINE_MAX_PARAGRAPHS = 100
 MAX_OUTLINE_PARAGRAPHS = 1000
 
 
+if TYPE_CHECKING:
+    from docx.table import Table, _Cell
+
+
+def iter_unique_table_cells(table: Table) -> Iterator[tuple[int, int, _Cell]]:
+    """Yield (row_idx, col_idx, cell) once per unique underlying <w:tc> element."""
+    seen: set[Any] = set()
+    for r_idx, row in enumerate(table.rows):
+        for c_idx, cell in enumerate(row.cells):
+            tc = cell._tc
+            if tc in seen:
+                continue
+            seen.add(tc)
+            yield r_idx, c_idx, cell
+
+
 def core_extract_document_text(
     doc: DocumentType,
     max_chars: int = DEFAULT_DOCUMENT_TEXT_MAX_CHARS,
@@ -30,7 +47,6 @@ def core_extract_document_text(
     """Extract non-empty paragraph and table text from an open Document with pagination."""
     safe_offset = max(0, int(offset))
     char_limit = min(max(1, int(max_chars)), MAX_DOCUMENT_TEXT_CHARS)
-
     text_parts: list[str] = []
 
     for paragraph in doc.paragraphs:
@@ -38,11 +54,10 @@ def core_extract_document_text(
             text_parts.append(paragraph.text)
 
     for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    if paragraph.text.strip():
-                        text_parts.append(paragraph.text)
+        for _, _, cell in iter_unique_table_cells(table):
+            for paragraph in cell.paragraphs:
+                if paragraph.text.strip():
+                    text_parts.append(paragraph.text)
 
     full_text = "\n".join(text_parts)
     total_chars = len(full_text)

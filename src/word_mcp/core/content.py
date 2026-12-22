@@ -15,6 +15,7 @@ from docx.shared import Inches, Pt
 from docx.text.paragraph import Paragraph
 
 from word_mcp.core.styles import ensure_heading_style
+from word_mcp.utils.document_utils import iter_unique_table_cells
 from word_mcp.validation.document_validators import validate_image_header
 
 
@@ -239,9 +240,8 @@ def _replace_in_container(container: Any, old_text: str, new_text: str) -> int:
     for paragraph in container.paragraphs:
         count += _replace_in_paragraph(paragraph, old_text, new_text)
     for table in container.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                count += _replace_in_container(cell, old_text, new_text)
+        for _, _, cell in iter_unique_table_cells(table):
+            count += _replace_in_container(cell, old_text, new_text)
     return count
 
 

@@ -288,3 +288,43 @@ async def test_add_picture_unrecognized_image_returns_structured_error(
     assert result["recoverable"] is True
     assert isinstance(result["message"], str) and result["message"].strip() != ""
     assert isinstance(result["suggestion"], str) and result["suggestion"].strip() != ""
+
+
+from word_mcp.core.content import core_find_and_replace_text
+
+
+def test_find_and_replace_deduplicates_merged_and_nested_cells() -> None:
+    """Replacing text where new_text contains old_text runs once per merged cell."""
+    doc = Document()
+
+    # Horizontal 1x5 merged cell
+    t_horiz = doc.add_table(rows=1, cols=5)
+    t_horiz.cell(0, 0).merge(t_horiz.cell(0, 4)).text = "SPAN_HEADER"
+
+    # Vertical 3x1 and rectangular 2x2 merged cells
+    t_mixed = doc.add_table(rows=3, cols=3)
+    t_mixed.cell(0, 0).merge(t_mixed.cell(2, 0)).text = "VERT_SPAN_HEADER"
+    t_mixed.cell(0, 1).merge(t_mixed.cell(1, 2)).text = "RECT_SPAN_HEADER"
+    t_mixed.cell(2, 1).text = "UNMERGED"
+    t_mixed.cell(2, 2).text = "PLAIN"
+
+    # Nested table with merged cells inside a 1x3 merged outer cell
+    t_outer = doc.add_table(rows=1, cols=3)
+    outer_cell = t_outer.cell(0, 0).merge(t_outer.cell(0, 2))
+    outer_cell.text = "OUTER_SPAN_HEADER"
+    t_inner = outer_cell.add_table(rows=2, cols=2)
+    t_inner.cell(0, 0).merge(t_inner.cell(0, 1)).text = "INNER_SPAN_HEADER"
+    t_inner.cell(1, 0).text = "KEEP"
+    t_inner.cell(1, 1).text = "STAY"
+
+    # new_text contains old_text: without deduplication this would repeat replacements
+    count = core_find_and_replace_text(doc, "SPAN_HEADER", "SPAN_HEADER_V2")
+
+    assert count == 5
+    assert t_horiz.cell(0, 0).text == "SPAN_HEADER_V2"
+    assert t_mixed.cell(0, 0).text == "VERT_SPAN_HEADER_V2"
+    assert t_mixed.cell(0, 1).text == "RECT_SPAN_HEADER_V2"
+    assert t_mixed.cell(2, 1).text == "UNMERGED"
+    assert outer_cell.paragraphs[0].text == "OUTER_SPAN_HEADER_V2"
+    assert t_inner.cell(0, 0).text == "INNER_SPAN_HEADER_V2"
+    assert t_inner.cell(1, 0).text == "KEEP"

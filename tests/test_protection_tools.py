@@ -3,7 +3,6 @@
 import hashlib
 import os
 import stat
-
 from unittest.mock import patch
 
 import msoffcrypto
@@ -12,6 +11,7 @@ from docx import Document
 
 from word_mcp.core.document_context import atomic_write_target
 from word_mcp.core.protection import (
+    _compute_document_content_hash,
     core_add_protection_info,
     core_protect_document,
     core_unprotect_document,
@@ -508,3 +508,50 @@ class TestPasswordEncryptionProtection:
             core_protect_document(str(doc_file), "SecondPassword")
         assert doc_file.read_bytes() == encrypted_bytes
         assert list(tmp_path.iterdir()) == [doc_file]
+
+
+class TestContentHashMergedCells:
+    """Test _compute_document_content_hash deduplication on merged table cells."""
+
+    def test_content_hash_deduplicates_merged_cells(self) -> None:
+        doc = Document()
+        doc.add_paragraph("Body")
+
+        t_horiz = doc.add_table(rows=1, cols=5)
+        t_horiz.cell(0, 0).merge(t_horiz.cell(0, 4)).text = "SPAN_HEADER"
+
+        t_mixed = doc.add_table(rows=3, cols=3)
+        t_mixed.cell(0, 0).merge(t_mixed.cell(2, 0)).text = "VERT_SPAN"
+        t_mixed.cell(0, 1).merge(t_mixed.cell(1, 2)).text = "RECT_SPAN"
+        t_mixed.cell(2, 1).text = "C21"
+        t_mixed.cell(2, 2).text = "C22"
+
+        expected_parts = [
+            "Body",
+            "SPAN_HEADER",
+            "VERT_SPAN",
+            "RECT_SPAN",
+            "C21",
+            "C22",
+            "",
+            "",
+        ]
+        expected_hash = hashlib.sha256(
+            "\n".join(expected_parts).encode("utf-8")
+        ).hexdigest()
+        assert _compute_document_content_hash(doc) == expected_hash
+
+    def test_content_hash_unchanged_for_unmerged_table(self) -> None:
+        doc = Document()
+        doc.add_paragraph("Intro")
+        table = doc.add_table(rows=2, cols=2)
+        table.cell(0, 0).text = "A"
+        table.cell(0, 1).text = "B"
+        table.cell(1, 0).text = "C"
+        table.cell(1, 1).text = "D"
+
+        expected_parts = ["Intro", "A", "B", "C", "D", "", ""]
+        expected_hash = hashlib.sha256(
+            "\n".join(expected_parts).encode("utf-8")
+        ).hexdigest()
+        assert _compute_document_content_hash(doc) == expected_hash
