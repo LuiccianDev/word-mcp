@@ -18,7 +18,7 @@ from word_mcp.validation.document_validators import (
 
 
 @validate_docx_read("filename")
-async def get_core_properties(filename: str) -> dict[str, Any]:
+def get_core_properties(filename: str) -> dict[str, Any]:
     """Get the core metadata properties of the document (author, title, etc.)."""
     with document_context(filename, mode="read") as doc:
         props = core_get_core_properties(doc)
@@ -31,7 +31,7 @@ async def get_core_properties(filename: str) -> dict[str, Any]:
 
 
 @validate_docx_write("filename")
-async def set_core_properties(
+def set_core_properties(
     filename: str,
     author: str | None = None,
     title: str | None = None,

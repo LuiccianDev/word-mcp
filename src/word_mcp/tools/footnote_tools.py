@@ -27,7 +27,7 @@ from word_mcp.validation.document_validators import validate_docx_write
 
 
 @validate_docx_write("filename")
-async def add_footnote_to_document(
+def add_footnote_to_document(
     filename: str, paragraph_index: int, footnote_text: str
 ) -> dict[str, Any]:
     """Add a footnote to a specific paragraph in a Word document."""
@@ -46,7 +46,7 @@ async def add_footnote_to_document(
 
 
 @validate_docx_write("filename")
-async def add_endnote_to_document(
+def add_endnote_to_document(
     filename: str, paragraph_index: int, endnote_text: str
 ) -> dict[str, Any]:
     """Add an endnote to a specific paragraph in a Word document."""
@@ -65,7 +65,7 @@ async def add_endnote_to_document(
 
 
 @validate_docx_write("filename")
-async def convert_footnotes_to_endnotes_in_document(filename: str) -> dict[str, Any]:
+def convert_footnotes_to_endnotes_in_document(filename: str) -> dict[str, Any]:
     """Convert all footnotes to endnotes in a Word document."""
     with document_context(filename, mode="write") as doc:
         count = core_convert_footnotes_to_endnotes(doc)
@@ -78,7 +78,7 @@ async def convert_footnotes_to_endnotes_in_document(filename: str) -> dict[str, 
 
 
 @validate_docx_write("filename")
-async def customize_footnote_style(
+def customize_footnote_style(
     filename: str,
     numbering_format: str = "1, 2, 3",
     start_number: int = 1,

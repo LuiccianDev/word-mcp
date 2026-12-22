@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 @validate_docx_create("filename")
-async def create_document(
+def create_document(
     filename: str, title: str | None = None, author: str | None = None
 ) -> dict[str, Any]:
     """Create a new Word document with optional metadata."""
@@ -58,7 +58,7 @@ async def create_document(
 
 
 @validate_docx_read("filename")
-async def get_document_info(
+def get_document_info(
     filename: str, response_format: str = "markdown"
 ) -> dict[str, Any]:
     """Get information about a Word document."""
@@ -76,7 +76,7 @@ async def get_document_info(
 
 
 @validate_docx_read("filename", operation="get document text")
-async def get_document_text(
+def get_document_text(
     filename: str,
     response_format: str = "markdown",
     max_chars: int = DEFAULT_DOCUMENT_TEXT_MAX_CHARS,
@@ -88,7 +88,7 @@ async def get_document_text(
 
 
 @validate_docx_read("filename", operation="get document outline")
-async def get_document_outline(
+def get_document_outline(
     filename: str,
     response_format: str = "markdown",
     max_paragraphs: int = DEFAULT_OUTLINE_MAX_PARAGRAPHS,
@@ -110,7 +110,7 @@ async def get_document_outline(
     operation="list documents",
     primary_path_param="directory",
 )
-async def list_available_documents(
+def list_available_documents(
     directory: str | None = None,
     page: int = 1,
     page_size: int = 20,
@@ -222,7 +222,7 @@ async def list_available_documents(
     operation="copy document",
     primary_path_param="source_filename",
 )
-async def copy_document(
+def copy_document(
     source_filename: str, destination_filename: str | None = None
 ) -> dict[str, Any]:
     """Create a copy of a Word document."""
@@ -244,7 +244,7 @@ async def copy_document(
     operation="merge documents",
     primary_path_param="target_filename",
 )
-async def merge_documents(
+def merge_documents(
     target_filename: str,
     source_filenames: list[str],
     add_page_breaks: bool = True,
@@ -260,7 +260,7 @@ async def merge_documents(
 
 
 @validate_docx_read("filename")
-async def get_paragraph_text_from_document(
+def get_paragraph_text_from_document(
     filename: str, paragraph_index: int
 ) -> dict[str, Any]:
     """Get text from a specific paragraph in a Word document."""
@@ -271,7 +271,7 @@ async def get_paragraph_text_from_document(
 
 
 @validate_docx_read("filename")
-async def find_text_in_document(
+def find_text_in_document(
     filename: str, text_to_find: str, match_case: bool = True, whole_word: bool = False
 ) -> dict[str, Any]:
     """Find occurrences of specific text in a Word document."""
@@ -294,9 +294,7 @@ async def find_text_in_document(
     },
     operation="convert to PDF",
 )
-async def convert_to_pdf(
-    filename: str, output_filename: str | None = None
-) -> dict[str, Any]:
+def convert_to_pdf(filename: str, output_filename: str | None = None) -> dict[str, Any]:
     """Convert a Word document to PDF format."""
     pdf_path = core_convert_to_pdf(filename, output_filename)
     return {
@@ -307,7 +305,7 @@ async def convert_to_pdf(
 
 
 @validate_docx_read("filename")
-async def read_document_range(
+def read_document_range(
     filename: str,
     start_index: int = 0,
     end_index: int | None = None,
@@ -327,7 +325,7 @@ async def read_document_range(
 
 
 @validate_docx_read("filename")
-async def get_document_tables(
+def get_document_tables(
     filename: str,
     table_index: int | None = None,
     include_rows: bool = False,

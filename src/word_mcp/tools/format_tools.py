@@ -31,7 +31,7 @@ from word_mcp.validation.document_validators import validate_docx_write
 
 
 @validate_docx_write("filename")
-async def format_text(
+def format_text(
     filename: str,
     paragraph_index: int,
     start_pos: int,
@@ -76,7 +76,7 @@ async def format_text(
 
 
 @validate_docx_write("filename")
-async def create_custom_style(
+def create_custom_style(
     filename: str,
     style_name: str,
     bold: bool | None = None,
@@ -119,7 +119,7 @@ async def create_custom_style(
 
 
 @validate_docx_write("filename")
-async def format_table(
+def format_table(
     filename: str,
     table_index: int,
     has_header_row: bool | None = None,
@@ -179,9 +179,7 @@ async def format_table(
 
 
 @validate_docx_write("filename")
-async def add_header(
-    filename: str, text: str, section_index: int = 0
-) -> dict[str, Any]:
+def add_header(filename: str, text: str, section_index: int = 0) -> dict[str, Any]:
     """Add or update the primary header of a specific section in the document."""
     with document_context(filename, mode="write") as doc:
         core_set_section_header(doc, text, section_idx=section_index)
@@ -194,9 +192,7 @@ async def add_header(
 
 
 @validate_docx_write("filename")
-async def add_footer(
-    filename: str, text: str, section_index: int = 0
-) -> dict[str, Any]:
+def add_footer(filename: str, text: str, section_index: int = 0) -> dict[str, Any]:
     """Add or update the primary footer of a specific section in the document."""
     with document_context(filename, mode="write") as doc:
         core_set_section_footer(doc, text, section_idx=section_index)
@@ -209,7 +205,7 @@ async def add_footer(
 
 
 @validate_docx_write("filename")
-async def set_page_layout(
+def set_page_layout(
     filename: str,
     section_index: int = 0,
     orientation: str = "portrait",
