@@ -214,3 +214,21 @@ def test_oserror_subclasses_not_shadowed_by_oserror():
     os_info = ExceptionTool.get_error_info(OSError("generic io"))
     assert os_info["error_type"] == "file_operation"
     assert os_info["recoverable"] is True
+
+
+def test_unrecognized_image_error_mapped_to_validation_with_message_and_suggestion():
+    from docx.image.exceptions import UnrecognizedImageError
+
+    info = ExceptionTool.get_error_info(UnrecognizedImageError())
+    assert info["error_type"] == "validation"
+    assert info["recoverable"] is False
+    assert info["message"]
+
+    payload = ExceptionTool.handle_error(
+        UnrecognizedImageError(), filename="fake.png", operation="add picture"
+    )
+    assert payload["status"] == "error"
+    assert payload["error_type"] == "validation"
+    assert payload["recoverable"] is False
+    assert payload["message"]
+    assert "PNG" in payload["suggestion"]

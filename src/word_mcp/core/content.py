@@ -15,6 +15,7 @@ from docx.shared import Inches, Pt
 from docx.text.paragraph import Paragraph
 
 from word_mcp.core.styles import ensure_heading_style
+from word_mcp.validation.document_validators import validate_image_header
 
 
 def core_add_heading(doc: DocumentType, text: str, level: int = 1) -> dict[str, Any]:
@@ -87,6 +88,8 @@ def core_add_picture(
     Returns:
         dict: Details of the added picture.
     """
+    validate_image_header(image_path)
+
     if width is not None:
         doc.add_picture(image_path, width=Inches(width))
     else:

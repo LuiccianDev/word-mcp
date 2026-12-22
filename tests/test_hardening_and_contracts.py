@@ -1452,3 +1452,241 @@ async def test_overwrite_tools_replace_corrupt_targets_without_ooxml_error(
     assert "Valid source content" in [
         p.text for p in Document(corrupt_merge).paragraphs
     ]
+
+
+
+
+@pytest.mark.asyncio
+async def test_policy_size_bounds_for_images_and_shallow_docx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from word_mcp.validation.document_validators import (
+        MAX_IMAGE_BYTES,
+        MAX_UNCOMPRESSED_BYTES,
+    )
+
+    allowed_dir = tmp_path / "allowed"
+    outside_dir = tmp_path / "outside"
+    allowed_dir.mkdir()
+    outside_dir.mkdir()
+    monkeypatch.setenv("WORD_MCP_DIRS", str(allowed_dir))
+
+    doc_path = allowed_dir / "target.docx"
+    Document().save(doc_path)
+
+    # Sparse > 25 MiB image inside sandbox
+    oversized_img = allowed_dir / "huge.png"
+    with open(oversized_img, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.seek(MAX_IMAGE_BYTES)
+        f.write(b"\x00")
+    assert oversized_img.stat().st_size == MAX_IMAGE_BYTES + 1
+
+    # Sparse > 25 MiB image outside sandbox must fail with security_violation before stat
+    outside_huge = outside_dir / "outside_huge.png"
+    with open(outside_huge, "wb") as f:
+        f.seek(MAX_IMAGE_BYTES)
+        f.write(b"\x00")
+
+    outside_res = await content_tools.add_picture(str(doc_path), str(outside_huge))
+    _assert_canonical_error(
+        outside_res, error_type="security_violation", recoverable=False
+    )
+
+    with patch("word_mcp.core.content.core_add_picture") as mock_core_pic:
+        pic_res = await content_tools.add_picture(str(doc_path), str(oversized_img))
+        _assert_canonical_error(
+            pic_res, error_type="document_processing", recoverable=True
+        )
+        mock_core_pic.assert_not_called()
+
+    batch_res = await batch_tools.build_document(
+        filename=str(allowed_dir / "batch_huge.docx"),
+        elements=[{"type": "image", "path": str(oversized_img)}],
+    )
+    _assert_canonical_error(
+        batch_res, error_type="document_processing", recoverable=True
+    )
+
+    # Sparse > 100 MiB .docx rejected by FILE_READ_SHALLOW and FILE_WRITE_SHALLOW
+    oversized_docx = allowed_dir / "huge_enc.docx"
+    with open(oversized_docx, "wb") as f:
+        f.seek(MAX_UNCOMPRESSED_BYTES)
+        f.write(b"\x00")
+    assert oversized_docx.stat().st_size == MAX_UNCOMPRESSED_BYTES + 1
+
+    verify_res = await protection_tools.verify_document(str(oversized_docx))
+    _assert_canonical_error(
+        verify_res, error_type="document_processing", recoverable=True
+    )
+
+    unprotect_res = await protection_tools.unprotect_document(
+        str(oversized_docx), "pw123"
+    )
+    _assert_canonical_error(
+        unprotect_res, error_type="document_processing", recoverable=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_image_header_validation_rejects_non_image_and_allows_supported_formats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    doc_path = tmp_path / "img_target.docx"
+    Document().save(doc_path)
+
+    # Empirical PoC 6: 10 MiB non-image binary file rejected immediately with validation error
+    fake_bin = tmp_path / "poc6_10mib.bin"
+    with open(fake_bin, "wb") as f:
+        f.write(b"\x00\x01\x02\x03NOT_AN_IMAGE")
+        f.seek(10 * 1024 * 1024 - 1)
+        f.write(b"\x00")
+
+    pic_res = await content_tools.add_picture(str(doc_path), str(fake_bin))
+    _assert_canonical_error(pic_res, error_type="validation", recoverable=False)
+    assert "supported image" in pic_res["message"].lower()
+
+    batch_res = await batch_tools.build_document(
+        filename=str(tmp_path / "batch_fake.docx"),
+        elements=[{"type": "image", "path": str(fake_bin)}],
+    )
+    _assert_canonical_error(batch_res, error_type="validation", recoverable=False)
+
+    # Supported formats (PNG, JPEG, GIF, BMP, TIFF) pass header validation and embed cleanly
+    for ext, fmt in (
+        (".png", "PNG"),
+        (".jpg", "JPEG"),
+        (".gif", "GIF"),
+        (".bmp", "BMP"),
+        (".tiff", "TIFF"),
+    ):
+        img_file = tmp_path / f"valid{ext}"
+        Image.new("RGB", (8, 8), color="green").save(img_file, format=fmt)
+        ok = await content_tools.add_picture(str(doc_path), str(img_file), width=1.0)
+        assert ok["status"] == "success", f"Failed for {fmt}: {ok}"
+
+
+@pytest.mark.asyncio
+async def test_unprotect_document_rejects_encrypted_zip_bomb_and_preserves_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+
+    import msoffcrypto
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    raw_bomb = tmp_path / "raw_bomb.docx"
+    Document().save(raw_bomb)
+    with zipfile.ZipFile(raw_bomb, "a", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/bomb.xml", "A" * (2 * 1024 * 1024))
+
+    enc_bomb = tmp_path / "enc_bomb.docx"
+    with open(raw_bomb, "rb") as src_f, open(enc_bomb, "wb") as out_f:
+        office_file = msoffcrypto.OfficeFile(src_f)
+        office_file.encrypt("BombSecret1!", out_f)
+    raw_bomb.unlink()
+
+    original_bytes = enc_bomb.read_bytes()
+
+    res = await protection_tools.unprotect_document(str(enc_bomb), "BombSecret1!")
+    _assert_canonical_error(res, error_type="document_processing", recoverable=True)
+
+    # Original encrypted file must remain untouched and no temp files left behind
+    assert enc_bomb.read_bytes() == original_bytes
+    leftovers = [p for p in tmp_path.iterdir() if p.name != "enc_bomb.docx"]
+    assert leftovers == []
+
+
+@pytest.mark.asyncio
+async def test_streamed_crypto_bounded_writer_and_verify_without_decrypt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    import msoffcrypto
+
+    from word_mcp.core.protection import _BoundedBinaryWriter
+    from word_mcp.exception import DocumentProcessingError
+
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+
+    # _BoundedBinaryWriter enforces max_bytes strictly
+    sink = io.BytesIO()
+    writer = _BoundedBinaryWriter(sink, max_bytes=10)
+    assert writer.write(b"12345") == 5
+    assert writer.write(b"67890") == 5
+    with pytest.raises(DocumentProcessingError, match="maximum allowed size"):
+        writer.write(b"X")
+    assert sink.getvalue() == b"1234567890"
+
+    doc_path = tmp_path / "streamed.docx"
+    doc = Document()
+    doc.add_paragraph("Streamed secret payload")
+    doc.save(doc_path)
+
+    # Verify encrypt streams to a real file handle, not io.BytesIO
+    orig_office_file = msoffcrypto.OfficeFile
+    encrypt_outfiles: list[object] = []
+    decrypt_outfiles: list[object] = []
+    verify_load_key_calls: list[dict[str, object]] = []
+    verify_decrypt_called = False
+
+    class _SpyOfficeFile:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def is_encrypted(self) -> bool:
+            return bool(self._inner.is_encrypted())
+
+        def encrypt(self, password: str, outfile: Any) -> Any:
+            encrypt_outfiles.append(outfile)
+            return self._inner.encrypt(password=password, outfile=outfile)
+
+        def load_key(self, *args: Any, **kwargs: Any) -> Any:
+            verify_load_key_calls.append(kwargs)
+            return self._inner.load_key(*args, **kwargs)
+
+        def decrypt(self, outfile: Any, *args: Any, **kwargs: Any) -> Any:
+            nonlocal verify_decrypt_called
+            verify_decrypt_called = True
+            decrypt_outfiles.append(outfile)
+            return self._inner.decrypt(outfile=outfile, *args, **kwargs)
+
+    with patch(
+        "msoffcrypto.OfficeFile",
+        side_effect=lambda f: _SpyOfficeFile(orig_office_file(f)),
+    ):
+        enc_res = await protection_tools.protect_document(str(doc_path), "StreamPw1!")
+        assert enc_res["status"] == "success"
+        assert len(encrypt_outfiles) == 1
+        assert not isinstance(encrypt_outfiles[0], io.BytesIO)
+
+        verify_decrypt_called = False
+        verify_load_key_calls.clear()
+        ver_ok = await protection_tools.verify_document(
+            str(doc_path), password="StreamPw1!"
+        )
+        assert ver_ok["status"] == "success"
+        assert ver_ok["success"] is True
+        assert verify_decrypt_called is False
+        assert verify_load_key_calls == [
+            {"password": "StreamPw1!", "verify_password": True}
+        ]
+
+        verify_decrypt_called = False
+        ver_bad = await protection_tools.verify_document(
+            str(doc_path), password="WrongPw"
+        )
+        assert ver_bad["status"] == "success"
+        assert ver_bad["success"] is False
+        assert verify_decrypt_called is False
+
+        unp_res = await protection_tools.unprotect_document(str(doc_path), "StreamPw1!")
+        assert unp_res["status"] == "success"
+        assert len(decrypt_outfiles) == 1
+        assert isinstance(decrypt_outfiles[0], _BoundedBinaryWriter)
+
+    assert Document(doc_path).paragraphs[0].text == "Streamed secret payload"

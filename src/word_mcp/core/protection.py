@@ -5,13 +5,12 @@ Document protection functionality for Word Document Server.
 import datetime
 import hashlib
 import hmac
-import io
 import json
 import logging
 import os
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from docx.document import Document
 
@@ -23,6 +22,10 @@ from word_mcp.exception import (
     ValidationError,
 )
 from word_mcp.utils.security import resolve_sandboxed_path
+from word_mcp.validation.document_validators import (
+    MAX_UNCOMPRESSED_BYTES,
+    _fast_check_ooxml_zip,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -151,6 +154,29 @@ def _compute_document_content_hash(doc: Document) -> str:
     return hashlib.sha256(combined.encode("utf-8")).hexdigest()
 
 
+class _BoundedBinaryWriter:
+    """Binary file wrapper enforcing a strict upper bound on total bytes written."""
+
+    def __init__(self, stream: BinaryIO, max_bytes: int) -> None:
+        self._stream = stream
+        self._max_bytes = max_bytes
+        self.bytes_written = 0
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        chunk_len = len(data)
+        if self.bytes_written + chunk_len > self._max_bytes:
+            raise DocumentProcessingError(
+                f"Decrypted output exceeds maximum allowed size ({self._max_bytes} bytes).",
+                suggestion="The encrypted document expands beyond safe size limits.",
+            )
+        written = self._stream.write(data)
+        self.bytes_written += written
+        return written
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+
 def _encrypt_docx_file(
     doc_path: str, password: str, *, reject_if_encrypted: bool = False
 ) -> None:
@@ -158,18 +184,16 @@ def _encrypt_docx_file(
     import msoffcrypto
 
     try:
-        with open(doc_path, "rb") as f:
-            office_file = msoffcrypto.OfficeFile(f)
-            if reject_if_encrypted and office_file.is_encrypted():
-                raise DocumentProcessingError(
-                    "Document is already encrypted.",
-                    suggestion="Unprotect the document before applying new password encryption.",
-                )
-            encrypted_io = io.BytesIO()
-            office_file.encrypt(password=password, outfile=encrypted_io)
-
         with atomic_write_target(doc_path) as tmp_path:
-            tmp_path.write_bytes(encrypted_io.getvalue())
+            with open(doc_path, "rb") as src_f:
+                office_file = msoffcrypto.OfficeFile(src_f)
+                if reject_if_encrypted and office_file.is_encrypted():
+                    raise DocumentProcessingError(
+                        "Document is already encrypted.",
+                        suggestion="Unprotect the document before applying new password encryption.",
+                    )
+                with open(tmp_path, "wb") as out_f:
+                    office_file.encrypt(password=password, outfile=out_f)
     except (
         SecurityError,
         DocumentProcessingError,
@@ -253,19 +277,19 @@ def core_unprotect_document(filename: str, password: str) -> dict[str, Any]:
     import msoffcrypto
 
     try:
-        with open(filename, "rb") as f:
-            office_file = msoffcrypto.OfficeFile(f)
-            if not office_file.is_encrypted():
-                raise DocumentProcessingError(
-                    "Document is not encrypted.",
-                    suggestion="No password decryption is needed for this document.",
-                )
-            office_file.load_key(password=password)
-            decrypted_io = io.BytesIO()
-            office_file.decrypt(outfile=decrypted_io)
-
         with atomic_write_target(filename) as tmp_path:
-            tmp_path.write_bytes(decrypted_io.getvalue())
+            with open(filename, "rb") as src_f:
+                office_file = msoffcrypto.OfficeFile(src_f)
+                if not office_file.is_encrypted():
+                    raise DocumentProcessingError(
+                        "Document is not encrypted.",
+                        suggestion="No password decryption is needed for this document.",
+                    )
+                office_file.load_key(password=password, verify_password=True)
+                with open(tmp_path, "wb") as out_f:
+                    bounded_out = _BoundedBinaryWriter(out_f, MAX_UNCOMPRESSED_BYTES)
+                    office_file.decrypt(outfile=bounded_out)
+            _fast_check_ooxml_zip(tmp_path)
 
         return {"status": "success", "message": "Document decrypted successfully."}
     except msoffcrypto.exceptions.InvalidKeyError as exc:
@@ -308,8 +332,9 @@ def core_verify_document_protection(
                         if not password:
                             return False, "Incorrect password"
                         try:
-                            office_file.load_key(password=password)
-                            office_file.decrypt(outfile=io.BytesIO())
+                            office_file.load_key(
+                                password=password, verify_password=True
+                            )
                             return (
                                 True,
                                 "Document is password-encrypted and password verified",
