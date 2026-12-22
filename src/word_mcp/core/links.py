@@ -13,6 +13,8 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.run import Run
 
+from word_mcp.core.content import validate_paragraph_index
+
 
 ALLOWED_URL_SCHEMES: tuple[str, ...] = ("http", "https", "mailto")
 
@@ -45,10 +47,7 @@ def core_add_bookmark(doc: Document, paragraph_index: int, name: str) -> None:
         paragraph_index: Index of the paragraph.
         name: The name of the bookmark.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
-
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = validate_paragraph_index(doc, paragraph_index)
 
     # Clean the name to be a valid xml id (no spaces)
     name = name.replace(" ", "_")
@@ -89,10 +88,7 @@ def core_add_hyperlink(
         url: The external URL.
         bookmark: The internal bookmark name to link to.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
-
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = validate_paragraph_index(doc, paragraph_index)
 
     if bool(url) == bool(bookmark):
         raise ValueError("Must provide exactly one of 'url' or 'bookmark'")

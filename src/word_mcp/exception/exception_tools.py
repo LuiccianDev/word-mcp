@@ -41,9 +41,14 @@ class ExceptionTool:
             "error_type": "document_processing",
             "recoverable": True,
         },
+        UnrecognizedImageError: {
+            "error_type": "document_processing",
+            "recoverable": True,
+            "default_message": "Unrecognized or unsupported image format.",
+        },
         ValidationError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
         },
         FileOperationError: {
             "error_type": "file_operation",
@@ -59,15 +64,23 @@ class ExceptionTool:
         },
         ValueError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
+        },
+        TypeError: {
+            "error_type": "validation",
+            "recoverable": True,
+        },
+        AttributeError: {
+            "error_type": "validation",
+            "recoverable": True,
         },
         IndexError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
         },
         KeyError: {
             "error_type": "validation",
-            "recoverable": False,
+            "recoverable": True,
         },
         UnrecognizedImageError: {
             "error_type": "validation",
@@ -111,17 +124,17 @@ class ExceptionTool:
 
         for exc_class, info in ExceptionTool.EXCEPTION_MAPPING.items():
             if issubclass(exc_type, exc_class):
-                message = str(exception) or info.get("default_message", "")
+                fallback = info.get("default_message") or exc_type.__name__
                 return {
                     "error_type": info["error_type"],
                     "recoverable": info["recoverable"],
-                    "message": sanitized_message or info.get("default_message", ""),
+                    "message": sanitized_message if sanitized_message.strip() else fallback,
                 }
 
         return {
             "error_type": "unknown",
             "recoverable": True,
-            "message": sanitized_message,
+            "message": sanitized_message if sanitized_message.strip() else exc_type.__name__,
         }
 
     @staticmethod
@@ -216,8 +229,8 @@ class ExceptionTool:
         """Get a helpful suggestion based on error type."""
         if isinstance(exception, UnrecognizedImageError):
             return (
-                "Provide a valid image file in a supported format "
-                "(PNG, JPEG, GIF, TIFF, or BMP)."
+                "Provide a valid, non-corrupted image file in a supported format "
+                "(PNG, JPEG, GIF, BMP, TIFF, or WMF)."
             )
         suggestions = {
             "security_violation": (

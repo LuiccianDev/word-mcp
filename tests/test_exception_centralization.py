@@ -62,7 +62,7 @@ class TestExceptionTool:
         """Test get_error_info with ValidationError."""
         error_info = ExceptionTool.get_error_info(ValidationError("invalid"))
         assert error_info["error_type"] == "validation"
-        assert error_info["recoverable"] is False
+        assert error_info["recoverable"] is True
 
     def test_get_error_info_file_operation_error(self):
         """Test get_error_info with FileOperationError."""
@@ -216,19 +216,35 @@ def test_oserror_subclasses_not_shadowed_by_oserror():
     assert os_info["recoverable"] is True
 
 
-def test_unrecognized_image_error_mapped_to_validation_with_message_and_suggestion():
+def test_unrecognized_image_and_input_exception_mapping():
     from docx.image.exceptions import UnrecognizedImageError
 
-    info = ExceptionTool.get_error_info(UnrecognizedImageError())
-    assert info["error_type"] == "validation"
-    assert info["recoverable"] is False
-    assert info["message"]
+    img_err = UnrecognizedImageError()
+    img_info = ExceptionTool.get_error_info(img_err)
+    assert img_info["error_type"] == "validation"
+    assert img_info["recoverable"] is False
+    assert img_info["message"].strip() != ""
 
-    payload = ExceptionTool.handle_error(
-        UnrecognizedImageError(), filename="fake.png", operation="add picture"
-    )
-    assert payload["status"] == "error"
-    assert payload["error_type"] == "validation"
-    assert payload["recoverable"] is False
-    assert payload["message"]
-    assert "PNG" in payload["suggestion"]
+    img_op = ExceptionTool.to_operation_error(img_err)
+    assert img_op.error_type == "validation"
+    assert img_op.recoverable is False
+    assert img_op.message.strip() != ""
+    assert img_op.suggestion is not None and "PNG" in img_op.suggestion
+
+    for exc in (
+        TypeError("expected str"),
+        AttributeError("'int' object has no attribute 'lower'"),
+        ValueError("bad value"),
+        IndexError("out of range"),
+        KeyError("missing"),
+    ):
+        info = ExceptionTool.get_error_info(exc)
+        assert info["error_type"] == "validation"
+        assert info["recoverable"] is True
+        op = ExceptionTool.to_operation_error(exc)
+        assert op.suggestion is not None
+
+    empty_val = ExceptionTool.get_error_info(ValueError(""))
+    assert empty_val["message"] == "ValueError"
+    empty_unknown = ExceptionTool.get_error_info(RuntimeError(""))
+    assert empty_unknown["message"] == "RuntimeError"

@@ -10,6 +10,7 @@ from docx.document import Document as DocumentType
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
+from word_mcp.core.content import validate_paragraph_index
 from word_mcp.core.styles import DEFAULT_SETTINGS
 
 
@@ -59,10 +60,7 @@ def core_format_text(
     font_name: str | None = None,
 ) -> dict[str, Any]:
     """Format a specific range of text within a paragraph without dropping sibling styling."""
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} is out of range.")
-
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = validate_paragraph_index(doc, paragraph_index)
     text = paragraph.text
 
     if start_pos < 0 or end_pos > len(text) or start_pos >= end_pos:

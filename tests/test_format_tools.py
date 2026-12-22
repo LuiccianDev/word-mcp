@@ -37,3 +37,39 @@ async def test_format_table(temp_docx_file_with_content: str) -> None:
         temp_docx_file_with_content, 0, has_header_row=True, border_style="single"
     )
     assert result["status"] == "success"
+
+
+def test_apply_table_style_propagates_exceptions() -> None:
+    """Test apply_table_style no longer swallows ValueError, KeyError, or OSError."""
+    from unittest.mock import patch
+
+    from word_mcp.core.tables import apply_table_style
+
+    doc = Document()
+    table = doc.add_table(rows=1, cols=1)
+
+    for exc in (ValueError("bad border"), KeyError("missing_key"), OSError("io fail")):
+        with patch("word_mcp.core.tables._apply_border_style", side_effect=exc):
+            with pytest.raises(type(exc)):
+                apply_table_style(table, border_style="single")
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_format_table_propagates_root_cause_error(
+    temp_docx_file_with_content: str,
+) -> None:
+    """Test format_table includes root-cause error details when apply_table_style fails."""
+    from unittest.mock import patch
+
+    with patch(
+        "word_mcp.core.tables._apply_border_style",
+        side_effect=ValueError("invalid border specification"),
+    ):
+        result = await format_tools.format_table(
+            temp_docx_file_with_content, 0, border_style="single"
+        )
+
+    assert result["status"] == "error"
+    assert result["error_type"] == "document_processing"
+    assert result["recoverable"] is True
+    assert "invalid border specification" in result["message"]

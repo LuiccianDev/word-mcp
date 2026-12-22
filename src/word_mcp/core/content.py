@@ -107,15 +107,25 @@ def core_add_page_break(doc: DocumentType) -> None:
     doc.add_page_break()
 
 
-def core_delete_paragraph(doc: DocumentType, paragraph_index: int) -> None:
-    """Delete a paragraph from a document."""
+def validate_paragraph_index(doc: DocumentType, paragraph_index: int) -> Paragraph:
+    """Validate paragraph_index against doc.paragraphs and return the Paragraph.
+
+    Raises:
+        IndexError: If the document has no paragraphs or paragraph_index is out of range.
+    """
     total_paragraphs = len(doc.paragraphs)
+    if total_paragraphs == 0:
+        raise IndexError("Document contains no paragraphs")
     if paragraph_index < 0 or paragraph_index >= total_paragraphs:
         raise IndexError(
             f"Paragraph index {paragraph_index} is out of range (0-{total_paragraphs - 1})"
         )
+    return doc.paragraphs[paragraph_index]
 
-    paragraph = doc.paragraphs[paragraph_index]
+
+def core_delete_paragraph(doc: DocumentType, paragraph_index: int) -> None:
+    """Delete a paragraph from a document."""
+    paragraph = validate_paragraph_index(doc, paragraph_index)
     paragraph_element = paragraph._p
     paragraph_element.getparent().remove(paragraph_element)
 
@@ -310,11 +320,8 @@ def core_batch_edit(
             details.append({"op": op_name, "replacements": count})
         elif op_name == "replace_paragraph":
             p_idx = entry["paragraph_index"]
-            if p_idx < 0 or p_idx >= len(doc.paragraphs):
-                raise IndexError(
-                    f"Paragraph index {p_idx} is out of range (0-{len(doc.paragraphs) - 1})"
-                )
-            doc.paragraphs[p_idx].text = str(entry["text"])
+            paragraph = validate_paragraph_index(doc, p_idx)
+            paragraph.text = str(entry["text"])
             details.append({"op": op_name, "paragraph_index": p_idx})
         elif op_name == "delete_paragraph":
             p_idx = entry["paragraph_index"]
@@ -322,12 +329,7 @@ def core_batch_edit(
             details.append({"op": op_name, "paragraph_index": p_idx})
         elif op_name == "insert_after_paragraph":
             p_idx = entry["paragraph_index"]
-            total = len(doc.paragraphs)
-            if p_idx < 0 or p_idx >= total:
-                raise IndexError(
-                    f"Paragraph index {p_idx} is out of range (0-{total - 1})"
-                )
-            target_para = doc.paragraphs[p_idx]
+            target_para = validate_paragraph_index(doc, p_idx)
             new_p = OxmlElement("w:p")
             target_para._p.addnext(new_p)
             inserted = Paragraph(new_p, target_para._parent)

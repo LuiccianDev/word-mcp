@@ -8,6 +8,8 @@ from typing import Any
 from docx.document import Document
 from docx.shared import Pt
 
+from word_mcp.core.content import validate_paragraph_index
+
 
 MAX_FOOTNOTE_START_NUMBER = 10_000
 
@@ -23,10 +25,7 @@ def core_add_footnote(doc: Document, paragraph_index: int, text: str) -> dict[st
     Returns:
         dict: Details of the added footnote.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
-
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = validate_paragraph_index(doc, paragraph_index)
 
     # Superscript reference
     run = paragraph.add_run()
@@ -63,10 +62,7 @@ def core_add_endnote(doc: Document, paragraph_index: int, text: str) -> dict[str
     Returns:
         dict: Details of the added endnote.
     """
-    if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-        raise IndexError(f"Paragraph index {paragraph_index} out of range.")
-
-    paragraph = doc.paragraphs[paragraph_index]
+    paragraph = validate_paragraph_index(doc, paragraph_index)
 
     run = paragraph.add_run()
     run.text = "*"

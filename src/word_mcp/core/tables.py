@@ -110,24 +110,21 @@ def apply_table_style(
         shading: Optional 2D list of cell background colors (by row and column).
 
     Returns:
-        bool: True if formatting was applied successfully, False otherwise.
+        bool: True when formatting is applied successfully.
     """
-    try:
-        # Format header row if requested
-        if has_header_row and table.rows:
-            _format_header_row(table.rows[0])
+    # Format header row if requested
+    if has_header_row and table.rows:
+        _format_header_row(table.rows[0])
 
-        # Apply borders if specified
-        if border_style is not None:
-            _apply_border_style(table, border_style)
+    # Apply borders if specified
+    if border_style is not None:
+        _apply_border_style(table, border_style)
 
-        # Apply cell shading if specified
-        if shading is not None:
-            _apply_shading(table, shading)
+    # Apply cell shading if specified
+    if shading is not None:
+        _apply_shading(table, shading)
 
-        return True
-    except (OSError, ValueError, KeyError):
-        return False
+    return True
 
 
 def copy_table(source_table: Table, target_doc: Document) -> Table:

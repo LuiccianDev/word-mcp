@@ -27,14 +27,52 @@ def _assert_no_host_path_leak(
         assert str(item) not in serialized
 
 
-def test_validate_docx_path_missing_file_includes_hint(tmp_path: Path) -> None:
+def test_validate_docx_path_missing_file_includes_hint(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.delenv("WORD_MCP_TOOLS", raising=False)
+    monkeypatch.delenv("WORD_MCP_TOOL_MODE", raising=False)
     missing = tmp_path / "missing.docx"
     result = _validate_docx_path(str(missing))
     assert result is not None
     _assert_operation_error(result, expected_type="file_not_found", recoverable=False)
     assert "does not exist" in str(result["message"])
     assert "missing.docx" in str(result["message"])
-    assert "create_document" in str(result["suggestion"])
+    suggestion = str(result["suggestion"])
+    assert "word_document" in suggestion
+    assert "list" in suggestion
+    assert "create" in suggestion
+    assert "build_document" in suggestion
+    assert "create_document" not in suggestion
+    _assert_no_host_path_leak(result, tmp_path)
+
+
+def test_validate_docx_path_missing_file_full_mode_hint(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("WORD_MCP_TOOLS", "full")
+    missing = tmp_path / "missing.docx"
+    result = _validate_docx_path(str(missing))
+    assert result is not None
+    _assert_operation_error(result, expected_type="file_not_found", recoverable=False)
+    suggestion = str(result["suggestion"])
+    assert "list_available_documents" in suggestion
+    assert "create_document" in suggestion
+    assert "build_document" in suggestion
+    _assert_no_host_path_leak(result, tmp_path)
+
+
+def test_validate_docx_path_missing_file_invalid_mode_falls_back_to_compound(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("WORD_MCP_TOOLS", "invalid_mode_value")
+    missing = tmp_path / "missing.docx"
+    result = _validate_docx_path(str(missing))
+    assert result is not None
+    _assert_operation_error(result, expected_type="file_not_found", recoverable=False)
+    suggestion = str(result["suggestion"])
+    assert "word_document" in suggestion
+    assert "create_document" not in suggestion
     _assert_no_host_path_leak(result, tmp_path)
 
 
@@ -43,7 +81,7 @@ def test_validate_docx_path_wrong_extension_includes_hint(tmp_path: Path) -> Non
     txt.write_text("hello", encoding="utf-8")
     result = _validate_docx_path(str(txt))
     assert result is not None
-    _assert_operation_error(result, expected_type="validation", recoverable=False)
+    _assert_operation_error(result, expected_type="validation", recoverable=True)
     assert "not a .docx" in str(result["message"])
     assert "notes.txt" in str(result["message"])
     assert ".docx" in str(result["suggestion"])

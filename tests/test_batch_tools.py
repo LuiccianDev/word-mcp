@@ -381,3 +381,67 @@ Texto después del salto de página.
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    async def test_malformed_batch_elements_report_index_type_and_field(self) -> None:
+        """Test malformed batch elements return validation errors with index, type, and field."""
+        # Non-dict element at index 1
+        non_dict = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "paragraph", "text": "ok"}, "not-a-dict"],  # type: ignore[list-item]
+        )
+        self.assertEqual(non_dict["status"], "error")
+        self.assertEqual(non_dict["error_type"], "validation")
+        self.assertTrue(non_dict["recoverable"])
+        self.assertIn("index 1", non_dict["message"])
+        self.assertEqual(non_dict["details"]["element_index"], 1)
+
+        # Non-string element type
+        bad_type = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": 123, "text": "hello"}],
+        )
+        self.assertEqual(bad_type["status"], "error")
+        self.assertEqual(bad_type["error_type"], "validation")
+        self.assertTrue(bad_type["recoverable"])
+        self.assertIn("index 0", bad_type["message"])
+        self.assertIn("type", bad_type["message"])
+        self.assertEqual(bad_type["details"]["element_index"], 0)
+        self.assertEqual(bad_type["details"]["field"], "type")
+
+        # Non-string paragraph text (previously raised raw TypeError from re.split)
+        bad_text = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[
+                {"type": "heading", "text": "Intro", "level": 1},
+                {"type": "paragraph", "text": 42},
+            ],
+        )
+        self.assertEqual(bad_text["status"], "error")
+        self.assertEqual(bad_text["error_type"], "validation")
+        self.assertTrue(bad_text["recoverable"])
+        self.assertIn("index 1", bad_text["message"])
+        self.assertIn("paragraph", bad_text["message"])
+        self.assertIn("text", bad_text["message"])
+        self.assertEqual(bad_text["details"]["element_index"], 1)
+        self.assertEqual(bad_text["details"]["element_type"], "paragraph")
+        self.assertEqual(bad_text["details"]["field"], "text")
+
+        # Invalid heading level and non-list bullet items
+        bad_level = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "heading", "text": "Title", "level": "not-an-int"}],
+        )
+        self.assertEqual(bad_level["status"], "error")
+        self.assertEqual(bad_level["error_type"], "validation")
+        self.assertEqual(bad_level["details"]["field"], "level")
+
+        bad_items = await batch_tools.build_document(
+            filename=self.doc_path,
+            elements=[{"type": "bullet_list", "items": 99}],
+        )
+        self.assertEqual(bad_items["status"], "error")
+        self.assertEqual(bad_items["error_type"], "validation")
+        self.assertEqual(bad_items["details"]["element_type"], "bullet_list")
+        self.assertEqual(bad_items["details"]["field"], "items")
+
