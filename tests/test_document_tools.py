@@ -8,6 +8,7 @@ import pytest
 from docx import Document
 
 # Assuming document_tools.py is in src/word_mcp/tools
+from word_mcp.core.document import core_copy_document
 from word_mcp.tools import document_tools
 
 
@@ -48,14 +49,107 @@ async def test_get_document_info(temp_docx_file: str) -> None:
 async def test_get_document_text(temp_docx_file: str) -> None:
     """Test getting document text."""
     result = await document_tools.get_document_text(temp_docx_file)
-    assert "This is a test" in result["text"]
+    assert result == {
+        "status": "success",
+        "text": "This is a test document.",
+        "returned_chars": 24,
+        "total_chars": 24,
+        "truncated": False,
+        "next_offset": None,
+    }
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
 async def test_get_document_outline(temp_docx_file: str) -> None:
     """Test getting document outline."""
     result = await document_tools.get_document_outline(temp_docx_file)
-    assert isinstance(result, dict)
+    assert result == {
+        "paragraphs": [
+            {"index": 0, "text": "This is a test document.", "style": "Normal"}
+        ],
+        "tables": [],
+        "returned_paragraphs": 1,
+        "total_paragraphs": 1,
+        "truncated": False,
+        "next_offset": None,
+    }
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_get_document_text_and_outline_with_headings_blanks_and_large_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify exact text extraction and outline previews for headings, blanks, long text, and >3x3 tables."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    doc_path = tmp_path / "rich_document.docx"
+    doc = Document()
+    doc.add_heading("Project Overview", level=1)
+    doc.add_paragraph("   ")
+    long_paragraph = "L" * 115
+    doc.add_paragraph(long_paragraph)
+
+    table = doc.add_table(rows=4, cols=4)
+    for row_idx in range(4):
+        for col_idx in range(4):
+            cell = table.cell(row_idx, col_idx)
+            if row_idx == 0 and col_idx == 0:
+                cell.text = "Column Title"
+                cell.add_paragraph("Extra line")
+            elif row_idx == 2 and col_idx == 2:
+                cell.text = "Z" * 24
+            else:
+                cell.text = f"T{row_idx}{col_idx}"
+    doc.save(doc_path)
+
+    text_result = await document_tools.get_document_text(str(doc_path))
+    assert text_result["status"] == "success"
+    assert text_result["text"] == "\n".join(
+        [
+            "Project Overview",
+            long_paragraph,
+            "Column Title",
+            "Extra line",
+            "T01",
+            "T02",
+            "T03",
+            "T10",
+            "T11",
+            "T12",
+            "T13",
+            "T20",
+            "T21",
+            "Z" * 24,
+            "T23",
+            "T30",
+            "T31",
+            "T32",
+            "T33",
+        ]
+    )
+
+    outline_result = await document_tools.get_document_outline(str(doc_path))
+    assert outline_result == {
+        "paragraphs": [
+            {"index": 0, "text": "Project Overview", "style": "Heading 1"},
+            {"index": 2, "text": ("L" * 100) + "...", "style": "Normal"},
+        ],
+        "tables": [
+            {
+                "index": 0,
+                "rows": 4,
+                "columns": 4,
+                "preview": [
+                    ["Column Title\nExtra l...", "T01", "T02"],
+                    ["T10", "T11", "T12"],
+                    ["T20", "T21", ("Z" * 20) + "..."],
+                ],
+            }
+        ],
+        "returned_paragraphs": 2,
+        "total_paragraphs": 2,
+        "truncated": False,
+        "next_offset": None,
+    }
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
@@ -92,6 +186,59 @@ async def test_copy_document_default_destination_and_empty_string(
     assert expected_copy.is_file()
     copied_doc = Document(expected_copy)
     assert [p.text for p in copied_doc.paragraphs] == ["This is a test document."]
+
+
+@pytest.mark.asyncio  # type: ignore[misc]
+async def test_copy_document_default_dest_and_extension_normalization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test copy_document with omitted destination, missing .docx suffix, and missing source."""
+    monkeypatch.setenv("WORD_MCP_DIRS", str(tmp_path))
+    source_path = tmp_path / "report.docx"
+    doc = Document()
+    doc.add_paragraph("Copy source text.")
+    doc.save(source_path)
+
+    default_copy = await document_tools.copy_document(str(source_path))
+    expected_default = tmp_path / "report_copy.docx"
+    assert default_copy["status"] == "success"
+    assert default_copy["destination_path"] == str(expected_default)
+    assert expected_default.exists()
+
+    no_ext_dest = tmp_path / "normalized_dest"
+    normalized_copy = await document_tools.copy_document(
+        str(source_path), str(no_ext_dest)
+    )
+    expected_normalized = tmp_path / "normalized_dest.docx"
+    assert normalized_copy["status"] == "success"
+    assert normalized_copy["destination_path"] == str(expected_normalized)
+    assert expected_normalized.exists()
+
+    missing_res = await document_tools.copy_document(str(tmp_path / "missing.docx"))
+    assert missing_res["status"] == "error"
+
+
+def test_core_copy_document_missing_source_default_dest_and_no_extension(
+    tmp_path: Path,
+) -> None:
+    """Test core_copy_document directly for FileNotFoundError, default _copy suffix, and extension normalization."""
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        core_copy_document(str(tmp_path / "nonexistent"))
+
+    source_path = tmp_path / "draft.docx"
+    doc = Document()
+    doc.add_paragraph("Draft body.")
+    doc.save(source_path)
+
+    default_dest = core_copy_document(str(tmp_path / "draft"))
+    assert default_dest == str(tmp_path / "draft_copy.docx")
+    assert Path(default_dest).exists()
+
+    explicit_dest = core_copy_document(
+        str(tmp_path / "draft"), str(tmp_path / "archive_copy")
+    )
+    assert explicit_dest == str(tmp_path / "archive_copy.docx")
+    assert Path(explicit_dest).exists()
 
 
 @pytest.mark.asyncio  # type: ignore[misc]
