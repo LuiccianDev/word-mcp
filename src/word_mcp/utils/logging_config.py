@@ -3,38 +3,24 @@
 from __future__ import annotations
 
 import logging
-import os
 import sys
 
-
-VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
-_LOG_LEVEL_ALIASES = {"WARN": "WARNING"}
+from word_mcp.config import (
+    VALID_LOG_LEVELS as VALID_LOG_LEVELS,
+    resolve_dev_mode,
+    resolve_log_level_info,
+)
 
 
 def is_dev_mode() -> bool:
     """Return True when WORD_MCP_DEV_MODE is enabled."""
-    raw = (os.environ.get("WORD_MCP_DEV_MODE") or "false").strip().lower()
-    return raw in ("1", "true", "yes", "on")
+    return resolve_dev_mode()
 
 
 def resolve_log_level(explicit_level: str | None = None) -> int:
     """Resolve the active logging level from explicit override or WORD_MCP_LOG_LEVEL."""
-    raw = (
-        (
-            explicit_level
-            or (os.environ.get("WORD_MCP_LOG_LEVEL") or "").strip()
-            or ("DEBUG" if is_dev_mode() else "INFO")
-        )
-        .strip()
-        .upper()
-    )
-    normalized = _LOG_LEVEL_ALIASES.get(raw, raw)
-    if normalized not in VALID_LOG_LEVELS:
-        valid = ", ".join(VALID_LOG_LEVELS)
-        raise ValueError(
-            f"Invalid WORD_MCP_LOG_LEVEL '{raw}'. Expected one of: {valid}."
-        )
-    return int(getattr(logging, normalized))
+    level, _ = resolve_log_level_info(explicit_level)
+    return level
 
 
 def configure_logging(log_level: str | None = None) -> logging.Logger:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from word_mcp.config import resolve_allowed_directories as _resolve_allowed_directories
 from word_mcp.exception.exception_core import SecurityError, ValidationError
 
 
@@ -88,13 +89,8 @@ def get_allowed_directories() -> list[str]:
         List of absolute paths to directories where documents can be created/accessed.
         Defaults to ``['./documents']`` if neither variable is set.
     """
-    allowed_dirs_str = (
-        os.environ.get("WORD_MCP_DIRS")
-        or os.environ.get("MCP_ALLOWED_DIRECTORIES")
-        or "./documents"
-    )
-    allowed_dirs = [d.strip() for d in allowed_dirs_str.split(",") if d.strip()]
-    return [str(Path(d).resolve()) for d in allowed_dirs]
+    allowed_dirs, _ = _resolve_allowed_directories()
+    return allowed_dirs
 
 
 def resolve_sandboxed_path(
